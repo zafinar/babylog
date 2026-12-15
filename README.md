@@ -28,14 +28,14 @@ No account. No ads. Nothing to pay for. Your data stays on your phone. If you wa
 > Always open it from the icon. Safari keeps its own separate copy, so anything you log in a Safari tab won't show up in the icon version.
 
 ### Android
-1. On your phone, open **github.com/zafinar/babylog/releases/latest**
-2. Tap **BabyLog.apk** to download it.
-3. Tap the downloaded file to open it.
+1. On your phone, open **zafinar.github.io/babylog/BabyLog.apk**. The download starts by itself.
+2. If Chrome asks whether to keep the file, tap **Download anyway**.
+3. When it finishes, tap **Open** (or find **BabyLog.apk** in your **Downloads**).
 4. If your phone says it can't install apps from this source: tap **Settings**, switch on **Allow from this source**, then go back.
 5. Tap **Install**. If Google Play Protect shows a warning, tap **More details → Install anyway**. It warns only because the app isn't from the Play Store.
 6. Open **Baby Log**.
 
-> Updates install the same way. Download the new BabyLog.apk and tap Install. Your data is kept.
+> Updates install the same way: open the same link and tap Install. Your data is kept.
 
 ### Computer
 Open **zafinar.github.io/babylog** in Chrome, Edge or Safari. In Chrome or Edge you can also click the **install icon** at the right end of the address bar to give it its own window.
@@ -376,7 +376,7 @@ sudo apt install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
 NEW_KEY=1 android/build.sh     # first time only: creates android/keystore/ (keep it private, never commit it)
 android/build.sh               # -> android/dist/BabyLog.apk
 ```
-Updates only install over an existing app when they're signed with the same key. Bump `android:versionCode` for each release.
+The signing key's password lives in `android/keystore/password.txt` (or set `KS_PASS`). Updates only install over an existing app when they're signed with the same key. For each release, bump `android:versionCode` and copy the new `android/dist/BabyLog.apk` to the repo root, which is where the download link points.
 
 **Web updates:** bump `VERSION` in `sw.js` whenever the web files change, so installed copies refresh.
 
