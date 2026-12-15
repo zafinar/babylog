@@ -1,0 +1,11 @@
+# Signing key and its password stay off GitHub (android/keystore/). Back that folder up yourself.
+android/keystore/
+*.jks
+*.keystore
+
+# Build output
+android/build/
+android/dist/
+*.apk
+
+.DS_Store

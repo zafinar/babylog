@@ -3,7 +3,9 @@
 (function () {
   var A = window.Android || null;
   var KEY = 'babylog.v1';
-  var APP_VERSION = '1.3';
+  var APP_VERSION = '1.5';
+  var GUIDE_URL = 'https://github.com/zafinar/babylog#share-baby-log-between-two-phones';
+  var HELP_URL = 'https://github.com/zafinar/babylog#readme';
   var IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   function isStandalone() {
     return window.navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
@@ -101,7 +103,7 @@
       v: 1,
       baby: { name: '', dob: '', bw: null, u: 0 },
       settings: { theme: 'auto', units: { w: 'lb', v: 'oz', t: 'F', l: 'in' }, rem: { on: false, mins: 180 }, device: '', lastExport: 0, dismissed: {} },
-      entries: [], timers: {}, appts: [], vaccines: [], questions: [], todos: [],
+      entries: [], timers: {}, appts: [], vaccines: [], questions: [], todos: [], rx: [],
       sync: { url: '', secret: '', since: 0, pushedAt: 0, lastOk: 0, lastErr: '' },
       pump: { on: false, n: 8, start: '06:00', mode: 'day24', end: '22:00', notify: true }
     };
@@ -114,7 +116,7 @@
     s.settings.units = Object.assign(defaults().settings.units, s.settings.units || {});
     s.settings.rem = Object.assign(defaults().settings.rem, s.settings.rem || {});
     if (!s.settings.dismissed || typeof s.settings.dismissed !== 'object') s.settings.dismissed = {};
-    ['entries', 'appts', 'vaccines', 'questions', 'todos'].forEach(function (k) { if (!Array.isArray(s[k])) s[k] = []; });
+    ['entries', 'appts', 'vaccines', 'questions', 'todos', 'rx'].forEach(function (k) { if (!Array.isArray(s[k])) s[k] = []; });
     if (!s.timers || typeof s.timers !== 'object') s.timers = {};
     s.sync = Object.assign(defaults().sync, s.sync || {});
     s.pump = Object.assign(defaults().pump, s.pump || {});
@@ -138,6 +140,7 @@
     save();
     if (!opt || opt.reminder !== false) syncReminder();
     syncPumpAlarms();
+    syncRxAlarms();
     render();
     if (!opt || opt.sync !== false) syncSoon();
   }
@@ -295,7 +298,7 @@
       case 'sleep': p.push(fmtTime(e.s) + ' – ' + (e.e ? fmtTime(e.e) : 'now')); break;
       case 'pump': if (d.l) p.push('L ' + fmtVol(d.l)); if (d.r) p.push('R ' + fmtVol(d.r)); if (d.min) p.push(d.min + ' min'); break;
       case 'temp': if (d.method) p.push(d.method); break;
-      case 'med': if (d.dose) p.push(d.dose); break;
+      case 'med': if (d.dose) p.push(d.dose); if (d.slot) p.push('scheduled ' + fmtMinutes(hm(d.slot))); break;
       case 'growth': if (d.g) p.push(fmtWt(d.g)); if (d.cm) p.push(fmtLen(d.cm) + ' long'); if (d.hc) p.push('head ' + fmtLen(d.hc)); break;
     }
     if (e.n && !noNote) p.push(e.n);
@@ -378,14 +381,24 @@
   function render() {
     renderTop();
     renderTabs();
-    var fabOn = tab === 'today' || tab === 'log';
+    var fabOn = isWide() || tab === 'today' || tab === 'log';
     $('#fab').classList.toggle('hidden', !fabOn);
     document.body.classList.toggle('has-fab', fabOn);
     var v = $('#view'), y = v.scrollTop;
     var html = tab === 'today' ? viewToday() : tab === 'log' ? viewLog() : tab === 'trends' ? viewTrends() : viewHealth();
-    v.innerHTML = html;
+    v.innerHTML = '<div class="page page-' + tab + '">' + html + '</div>';
     v.scrollTop = y;
     tick();
+  }
+  /* Layout helpers: wide screens get a sidebar and multi-column pages; charts are drawn at real pixel width. */
+  function isWide() { return window.innerWidth >= 900; }
+  function chartW(kind) {
+    var v = $('#view'), vw = v ? v.clientWidth : window.innerWidth;
+    var page = isWide() ? Math.min(vw - 80, 1180) : Math.min(vw - 28, window.innerWidth >= 700 ? 760 : 100000);
+    var w = page;
+    if (isWide() && kind === 'half') w = (page - 24) / 2;
+    if (isWide() && kind === 'col') w = (page - 28) / 2;
+    return Math.max(240, Math.round(w - 34));
   }
   function renderTop() {
     var sy = '';
@@ -405,13 +418,14 @@
 
   /* ---------- Today ---------- */
   function viewToday() {
-    var h = '';
+    var h = '<div class="dash"><div class="dmain">';
     alerts().forEach(function (a) {
       h += '<div class="alert ' + a.level + '"' + (a.open ? ' data-act="openRef" data-ref="' + a.open + '"' : '') + '>' + icon(a.icon) +
         '<div style="flex:1"><b>' + esc(a.title) + '</b><p>' + esc(a.body) + '</p></div>' +
         (a.key ? '<button class="x" data-act="dismiss" data-key="' + esc(a.key) + '" aria-label="Dismiss">' + icon('x') + '</button>' : '') + '</div>';
     });
     h += timerCards();
+    h += medsCard();
     h += pumpCard();
 
     // status tiles
@@ -450,7 +464,7 @@
     [['breast', 'newBreast'], ['bottle', 'new:bottle'], ['diaper', 'new:diaper'], ['sleep', 'newSleep'], ['pump', 'pumpTile'], ['temp', 'new:temp'], ['med', 'new:med'], ['growth', 'new:growth'], ['note', 'new:note']].forEach(function (q) {
       h += '<button class="tile" style="' + tcOf(q[0]) + '" data-act="' + q[1].split(':')[0] + '" data-type="' + (q[1].split(':')[1] || '') + '"><span class="badge">' + icon(T[q[0]].icon) + '</span>' + T[q[0]].short + '</button>';
     });
-    h += '</div>';
+    h += '</div></div><div class="dside">';
 
     // last 24h
     h += '<div class="sec-title">Last 24 hours</div><div class="card"><div class="sumrow">' +
@@ -462,7 +476,7 @@
     var rec = entries().slice(0, 6);
     h += '<div class="sec-title">Recent' + (rec.length ? '<button data-act="tab" data-tab="log">See all</button>' : '') + '</div>';
     h += rec.length ? '<div class="list">' + rec.map(entryRow).join('') + '</div>' : '<div class="empty">Nothing logged yet. Tap a button above to start.</div>';
-    return h;
+    return h + '</div></div>';
   }
   function statTile(t, k, v, s, act) {
     return '<button class="stat" style="' + tcOf(t) + '" data-act="' + act.split(':')[0] + '" data-type="' + (act.split(':')[1] || '') + '"><div class="k">' + icon(T[t].icon) + esc(k) + '</div><div class="v num">' + v + '</div><div class="s">' + esc(s) + '</div></button>';
@@ -548,41 +562,41 @@
     return out;
   }
   function viewTrends() {
-    var h = '<div class="seg" style="margin-top:4px">' + [7, 14, 30].map(function (n) {
+    var h = '<div class="trend-head"><div class="seg" style="margin-top:4px">' + [7, 14, 30].map(function (n) {
       return '<button class="' + (trendDays === n ? 'on' : '') + '" data-act="trendDays" data-n="' + n + '">' + n + ' days</button>';
-    }).join('') + '</div>';
+    }).join('') + '</div></div><div class="tgrid">';
     var days = dayBuckets(trendDays);
     var full = days.filter(function (d) { return !d.partial; });
     var avgBase = full.length ? full : days;
     function avg(k) { var s = 0; avgBase.forEach(function (d) { s += d[k]; }); return avgBase.length ? s / avgBase.length : 0; }
-    h += '<div class="sec-title">Daily averages' + (full.length && full.length < days.length ? '<span class="tiny faint" style="text-transform:none;letter-spacing:0">full days only</span>' : '') + '</div>';
+    h += '<section class="tsec tfull"><div class="sec-title">Daily averages' + (full.length && full.length < days.length ? '<span class="tiny faint" style="text-transform:none;letter-spacing:0">full days only</span>' : '') + '</div>';
     h += '<div class="card"><div class="kpis">' +
       kpi(trim(avg('feeds'), 1), 'feeds') + kpi(trim(avg('wet'), 1), 'wet diapers') + kpi(trim(avg('dirty'), 1), 'dirty diapers') +
       kpi(trim(avg('sleepSec') / 3600, 1) + 'h', 'sleep') + kpi(fmtVol(avg('bottleMl')) || '0', 'bottle') + kpi(durTxt(avg('breastSec')), 'nursing') +
-      '</div></div>';
+      '</div></div></section>';
 
     var labels = days.map(function (d) { return trendDays <= 7 ? new Date(d.d).toLocaleDateString([], { weekday: 'narrow' }) : new Date(d.d).getDate(); });
-    h += '<div class="sec-title">24-hour pattern</div><div class="card">' + patternChart(days) +
-      '<div class="legend"><span><i style="background:' + T.sleep.color + '"></i>Sleep</span><span><i style="background:' + T.breast.color + '"></i>Breast</span><span><i style="background:' + T.bottle.color + '"></i>Bottle</span><span><i style="background:' + T.diaper.color + '"></i>Diaper</span></div></div>';
-    h += '<div class="sec-title">Feeds per day</div><div class="card">' + barChart(days.map(function (d) { return [d.breast, d.bottle]; }), labels, [T.breast.color, T.bottle.color], function (v) { return v; }) +
-      '<div class="legend"><span><i style="background:' + T.breast.color + '"></i>Breast</span><span><i style="background:' + T.bottle.color + '"></i>Bottle</span></div></div>';
-    h += '<div class="sec-title">Diapers per day</div><div class="card">' + barChart(days.map(function (d) { return [d.wet, d.dirty]; }), labels, ['#E9B949', '#A8742A'], function (v) { return v; }, true) +
-      '<div class="legend"><span><i style="background:#E9B949"></i>Wet</span><span><i style="background:#A8742A"></i>Dirty</span></div></div>';
-    h += '<div class="sec-title">Sleep per day</div><div class="card">' + barChart(days.map(function (d) { return [d.sleepSec / 3600]; }), labels, [T.sleep.color], function (v) { return trim(v, 1) + 'h'; }) + '</div>';
+    h += '<section class="tsec tfull"><div class="sec-title">24-hour pattern</div><div class="card">' + patternChart(days) +
+      '<div class="legend"><span><i style="background:' + T.sleep.color + '"></i>Sleep</span><span><i style="background:' + T.breast.color + '"></i>Breast</span><span><i style="background:' + T.bottle.color + '"></i>Bottle</span><span><i style="background:' + T.diaper.color + '"></i>Diaper</span></div></div></section>';
+    h += '<section class="tsec"><div class="sec-title">Feeds per day</div><div class="card">' + barChart(days.map(function (d) { return [d.breast, d.bottle]; }), labels, [T.breast.color, T.bottle.color], function (v) { return v; }) +
+      '<div class="legend"><span><i style="background:' + T.breast.color + '"></i>Breast</span><span><i style="background:' + T.bottle.color + '"></i>Bottle</span></div></div></section>';
+    h += '<section class="tsec"><div class="sec-title">Diapers per day</div><div class="card">' + barChart(days.map(function (d) { return [d.wet, d.dirty]; }), labels, ['#E9B949', '#A8742A'], function (v) { return v; }, true) +
+      '<div class="legend"><span><i style="background:#E9B949"></i>Wet</span><span><i style="background:#A8742A"></i>Dirty</span></div></div></section>';
+    h += '<section class="tsec"><div class="sec-title">Sleep per day</div><div class="card">' + barChart(days.map(function (d) { return [d.sleepSec / 3600]; }), labels, [T.sleep.color], function (v) { return trim(v, 1) + 'h'; }) + '</div></section>';
     if (days.some(function (d) { return d.bottleMl > 0; })) {
-      h += '<div class="sec-title">Bottle volume per day</div><div class="card">' + barChart(days.map(function (d) { return [volIn(d.bottleMl)]; }), labels, [T.bottle.color], function (v) { return trim(v, 1); }) +
-        '<div class="legend"><span>' + volUnit() + '</span></div></div>';
+      h += '<section class="tsec"><div class="sec-title">Bottle volume per day</div><div class="card">' + barChart(days.map(function (d) { return [volIn(d.bottleMl)]; }), labels, [T.bottle.color], function (v) { return trim(v, 1); }) +
+        '<div class="legend"><span>' + volUnit() + '</span></div></div></section>';
     }
     if (days.some(function (d) { return d.pumpMl > 0; })) {
-      h += '<div class="sec-title">Pumped per day</div><div class="card">' + barChart(days.map(function (d) { return [volIn(d.pumpMl)]; }), labels, [T.pump.color], function (v) { return trim(v, 1); }) +
-        '<div class="legend"><span>' + volUnit() + '</span></div></div>';
+      h += '<section class="tsec"><div class="sec-title">Pumped per day</div><div class="card">' + barChart(days.map(function (d) { return [volIn(d.pumpMl)]; }), labels, [T.pump.color], function (v) { return trim(v, 1); }) +
+        '<div class="legend"><span>' + volUnit() + '</span></div></div></section>';
     }
-    return h;
+    return h + '</div>';
   }
   function kpi(n, l) { return '<div class="kpi"><div class="n num">' + n + '</div><div class="l">' + l + '</div></div>'; }
 
   function barChart(rows, labels, colors, fmt, grouped) {
-    var W = 340, H = 150, padL = 24, padB = 18, padT = 14;
+    var W = chartW('half'), H = isWide() ? 170 : 150, padL = 26, padB = 18, padT = 14;
     var n = rows.length;
     var max = 0;
     rows.forEach(function (r) { var t = grouped ? Math.max.apply(null, r) : r.reduce(function (a, b) { return a + b; }, 0); if (t > max) max = t; });
@@ -628,7 +642,7 @@
     return n * p;
   }
   function patternChart(days) {
-    var rowH = days.length > 14 ? 9 : 16, gap = days.length > 14 ? 3 : 5, padL = 42, W = 340, padT = 14;
+    var rowH = days.length > 14 ? (isWide() ? 12 : 9) : (isWide() ? 20 : 16), gap = days.length > 14 ? 3 : 5, padL = 46, W = chartW('full'), padT = 14;
     var H = padT + days.length * (rowH + gap) + 4;
     var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '">';
     var cw = W - padL - 4;
@@ -660,11 +674,11 @@
 
   /* ---------- Health ---------- */
   function viewHealth() {
-    var h = '<button class="btn" style="width:100%;margin-top:4px" data-act="summary">' + icon('share') + 'Share summary for the pediatrician</button>';
+    var h = '<div class="health-head"><button class="btn" style="width:100%;margin-top:4px" data-act="summary">' + icon('share') + 'Share summary for the pediatrician</button></div><div class="hgrid">';
 
     // to-dos
     var todos = live(S.todos).sort(function (a, b) { return (a.done - b.done) || ((a.due || '9') < (b.due || '9') ? -1 : 1); });
-    h += '<div class="sec-title">To-dos<button data-act="newTodo">Add</button></div>';
+    h += (/class="hgrid">$/.test(h) ? '' : '</section>') + '<section class="hsec"><div class="sec-title">To-dos<button data-act="newTodo">Add</button></div>';
     h += todos.length ? '<div class="list">' + todos.map(function (t) {
       var due = t.due ? fromInput(t.due) : null;
       return '<div class="item ' + (t.done ? 'done' : '') + '"><button class="check ' + (t.done ? 'on' : '') + '" data-act="toggleTodo" data-id="' + t.id + '">' + (t.done ? icon('check') : '') + '</button>' +
@@ -673,7 +687,7 @@
 
     // questions
     var qs = live(S.questions).sort(function (a, b) { return (a.done - b.done) || (b.created - a.created); });
-    h += '<div class="sec-title">Questions for the doctor<button data-act="newQuestion">Add</button></div>';
+    h += (/class="hgrid">$/.test(h) ? '' : '</section>') + '<section class="hsec"><div class="sec-title">Questions for the doctor<button data-act="newQuestion">Add</button></div>';
     h += qs.length ? '<div class="list">' + qs.map(function (q) {
       return '<div class="item ' + (q.done ? 'done' : '') + '"><button class="check ' + (q.done ? 'on' : '') + '" data-act="toggleQ" data-id="' + q.id + '">' + (q.done ? icon('check') : '') + '</button>' +
         '<button class="main" style="text-align:left" data-act="editQ" data-id="' + q.id + '"><div class="ttl">' + esc(q.text) + '</div>' + (q.answer ? '<div class="sub">' + esc(q.answer) + '</div>' : '') + '</button></div>';
@@ -683,7 +697,7 @@
     var now = Date.now();
     var ap = live(S.appts).sort(function (a, b) { return a.ts - b.ts; });
     var up = ap.filter(function (a) { return !a.done && a.ts >= now - 6 * HOUR; }), past = ap.filter(function (a) { return a.done || a.ts < now - 6 * HOUR; }).reverse();
-    h += '<div class="sec-title">Appointments<button data-act="newAppt">Add</button></div>';
+    h += (/class="hgrid">$/.test(h) ? '' : '</section>') + '<section class="hsec"><div class="sec-title">Appointments<button data-act="newAppt">Add</button></div>';
     if (up.length || past.length) {
       h += '<div class="list">' + up.concat(past.slice(0, 4)).map(function (a) {
         return '<button class="item ' + (a.done || a.ts < now - 6 * HOUR ? 'done' : '') + '" style="' + tcOf('appt') + '" data-act="editAppt" data-id="' + a.id + '"><span class="badge">' + icon('cal') + '</span>' +
@@ -707,7 +721,7 @@
 
     // growth
     var gr = growthPoints();
-    h += '<div class="sec-title">Growth<button data-act="new" data-type="growth">Add</button></div>';
+    h += (/class="hgrid">$/.test(h) ? '' : '</section>') + '<section class="hsec"><div class="sec-title">Growth<button data-act="new" data-type="growth">Add</button></div>';
     if (gr.length) {
       var lastW = gr.filter(function (p) { return p.g; }).slice(-1)[0];
       var bw = S.baby.bw;
@@ -725,23 +739,36 @@
 
     // vaccines
     var vx = live(S.vaccines).sort(function (a, b) { return fromInput(b.date) - fromInput(a.date); });
-    h += '<div class="sec-title">Vaccines<button data-act="newVaccine">Add</button></div>';
+    h += (/class="hgrid">$/.test(h) ? '' : '</section>') + '<section class="hsec"><div class="sec-title">Vaccines<button data-act="newVaccine">Add</button></div>';
     h += vx.length ? '<div class="list">' + vx.map(function (v) {
       return '<button class="item" style="' + tcOf('vaccine') + '" data-act="editVaccine" data-id="' + v.id + '"><span class="badge">' + icon('syringe') + '</span><div class="main"><div class="ttl">' + esc(v.name) + (v.dose ? ' · dose ' + esc(v.dose) : '') + '</div><div class="sub">' + esc(v.notes || '') + '</div></div><div class="when">' + fmtDate(fromInput(v.date)) + '</div></button>';
     }).join('') + '</div>' : '<div class="empty">Record each shot from the visit paperwork.</div>';
 
     // meds
     var meds = live(S.entries).filter(function (e) { return e.t === 'med'; }).sort(function (a, b) { return b.s - a.s; });
-    h += '<div class="sec-title">Medicines<button data-act="new" data-type="med">Log</button></div>';
+    h += (/class="hgrid">$/.test(h) ? '' : '</section>') + '<section class="hsec"><div class="sec-title">Medicines<span class="sec-btns"><button data-act="rxNew">Add schedule</button><button data-act="new" data-type="med">Log</button></span></div>';
+    var rxs = live(S.rx).sort(function (a, b) { return (a.active === false) - (b.active === false) || (a.name < b.name ? -1 : 1); });
+    if (rxs.length) {
+      var todayDoses = rxDoses(now);
+      h += '<div class="list">' + rxs.map(function (rx) {
+        var mine = todayDoses.filter(function (d) { return d.rx.id === rx.id; }), given = mine.filter(function (d) { return d.done; }).length;
+        var ended = rx.end && dayStart(addDays(fromInput(rx.end), 1)) <= dayStart(now);
+        var sub = rxTimes(rx).map(function (t) { return fmtMinutes(hm(t)).replace(':00', ''); }).join(', ') +
+          (rx.end ? ' · ' + (ended ? 'ended ' : 'until ') + fmtShortDate(fromInput(rx.end)) : ' · ongoing') +
+          (mine.length ? ' · ' + given + ' of ' + mine.length + ' given today' : '');
+        return '<button class="item' + (rx.active === false || ended ? ' done' : '') + '" style="' + tcOf('med') + '" data-act="rxEdit" data-id="' + rx.id + '"><span class="badge">' + icon('clock') + '</span>' +
+          '<div class="main"><div class="ttl">' + esc(rxLabel(rx)) + '</div><div class="sub">' + esc(sub) + '</div></div>' + icon('chevron') + '</button>';
+      }).join('') + '</div>';
+    } else h += '<div class="empty" style="padding:14px 10px">Prescribed something? Add a schedule and Baby Log will list the doses still due each day in your check-ins.</div>';
     if (meds.length) {
       var byName = {};
       meds.forEach(function (m) { var k = (m.d.name || 'Medicine').trim(); if (!byName[k]) byName[k] = { last: m, n7: 0 }; if (now - m.s < 7 * DAY) byName[k].n7++; });
-      h += '<div class="list">' + Object.keys(byName).map(function (k) {
+      h += '<div class="flabel" style="margin:12px 4px 6px">Recently given</div><div class="list">' + Object.keys(byName).map(function (k) {
         var b = byName[k];
         return '<button class="item" style="' + tcOf('med') + '" data-act="newMedAgain" data-name="' + esc(k) + '" data-dose="' + esc(b.last.d.dose || '') + '"><span class="badge">' + icon('pill') + '</span><div class="main"><div class="ttl">' + esc(k) + '</div><div class="sub">Last: ' + fmtWhen(b.last.s) + ' · ' + b.n7 + '× this week</div></div><div class="when linkbtn">Log again</div></button>';
       }).join('') + '</div>';
-    } else h += '<div class="empty">No medicines logged.</div>';
-    return h;
+    } else if (!rxs.length) h += '<div class="empty">No medicines logged.</div>';
+    return h + '</section></div>';
   }
   function growthPoints() {
     var pts = live(S.entries).filter(function (e) { return e.t === 'growth'; }).map(function (e) { return { s: e.s, g: e.d.g, e: e }; });
@@ -750,7 +777,7 @@
     return pts.sort(function (a, b) { return a.s - b.s; });
   }
   function weightChart(pts) {
-    var W = 340, H = 140, padL = 34, padB = 18, padT = 10;
+    var W = chartW('col'), H = isWide() ? 170 : 140, padL = 34, padB = 18, padT = 10;
     var vals = pts.map(function (p) { return U().w === 'kg' ? p.g / 1000 : p.g / OZ_G / 16; });
     var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
     var spread = Math.max(mx - mn, U().w === 'kg' ? 0.2 : 0.5);
@@ -1108,9 +1135,9 @@
       seg('uv', 'Bottle / pump units', [['oz', 'oz'], ['ml', 'ml']], st.units.v) +
       seg('ut', 'Temperature', [['F', '°F'], ['C', '°C']], st.units.t) +
       seg('ul', 'Length', [['in', 'inches'], ['cm', 'cm']], st.units.l) +
-      textField('device', 'This phone’s name (shown on entries after merging)', st.device, 'e.g. Arbi’s phone');
+      textField('device', 'This phone’s name (shown on entries after merging)', st.device, 'e.g. Dad’s phone');
     if (first) {
-      h += '<div class="setrow"><div><div style="font-weight:600">Add insurance to-dos</div><div class="muted small">Enroll baby + decide on merging plans, due 30 days after birth</div></div><button class="switch on" data-act="switch" data-name="seedTodos"></button></div>';
+      h += '<div class="setrow"><div><div style="font-weight:600">Add insurance to-dos (US)</div><div class="muted small">Enroll baby + decide on merging plans, due 30 days after birth</div></div><button class="switch on" data-act="switch" data-name="seedTodos"></button></div>';
       h += '<div class="btns"><button class="btn" data-act="saveSettings" data-first="1">Get started</button></div>';
       h += '<button class="linkbtn" style="display:block;margin:18px auto 4px;font-size:14px" data-act="openSyncFirst">Already set up on another phone? Connect to your Google Sheet</button>';
       openSheet(h, { kind: 'settings', first: true });
@@ -1128,7 +1155,9 @@
     h += '<div class="flabel" style="margin-top:26px">Other</div>' +
       '<div class="btns" style="margin-top:0"><button class="btn ghost" data-act="summary">' + icon('share') + 'Share summary</button></div>' +
       '<div class="btns"><button class="btn danger" style="flex:1" data-act="eraseAll">' + icon('trash') + 'Erase all data</button></div>' +
-      '<p class="faint tiny" style="text-align:center;margin-top:18px">Baby Log ' + APP_VERSION + (A ? '' : IS_IOS ? ' for iPhone' : ' web') + ' · ' + (syncOn() ? 'data on this phone and your Google Sheet' : 'data stored only on this device') + '</p>';
+      '<p class="faint tiny" style="text-align:center;margin-top:18px">Baby Log ' + APP_VERSION + (A ? '' : IS_IOS ? ' for iPhone' : ' web') + ' · ' + (syncOn() ? 'data on this phone and your Google Sheet' : 'data stored only on this device') + '</p>' +
+      '<p style="text-align:center;margin-top:14px"><a class="linkbtn small" href="' + HELP_URL + '" target="_blank" rel="noopener">Help &amp; guide</a></p>' +
+      '<p class="faint tiny" style="text-align:center;margin-top:4px">A tracking tool, not medical advice. If you are worried about your baby, call your pediatrician.<br>Free for noncommercial use under the PolyForm Noncommercial License 1.0.0.</p>';
     openSheet(h, { kind: 'settings' });
   }
   function saveSettings(first) {
@@ -1179,7 +1208,7 @@
   }
 
   /* ================= backup / merge ================= */
-  var COLLS = ['entries', 'appts', 'vaccines', 'questions', 'todos'];
+  var COLLS = ['entries', 'appts', 'vaccines', 'questions', 'todos', 'rx'];
   function exportData() {
     var copy = JSON.parse(JSON.stringify(S));
     delete copy.sync;
@@ -1278,6 +1307,21 @@
       L.push(''); L.push('MEDICINES (7 DAYS)');
       Object.keys(m).forEach(function (k) { L.push('• ' + k + ': ' + m[k].n + '×, last ' + fmtShortDate(m[k].last) + ' ' + fmtTime(m[k].last)); });
     }
+    var rxa = live(S.rx).filter(function (r) { return r.active !== false; });
+    if (rxa.length) {
+      L.push(''); L.push('PRESCRIBED MEDICINES');
+      rxa.forEach(function (rx) {
+        var sched = 0, given = 0;
+        for (var i = 0; i < 7; i++) {
+          var d0 = dayStart(addDays(now, -i));
+          if (!rxActiveOn(rx, d0)) continue;
+          var nt = rxTimes(rx).length;
+          sched += nt; given += Math.min(nt, rxGivenOn(rx, d0).length);
+        }
+        L.push('• ' + rxLabel(rx) + ' at ' + rxTimes(rx).map(function (t) { return fmtMinutes(hm(t)); }).join(', ') + (rx.end ? ', until ' + fmtShortDate(fromInput(rx.end)) : '') +
+          (sched ? ' (given ' + given + ' of ' + sched + ' doses in the last 7 days)' : ''));
+      });
+    }
     var stool = wk.filter(function (e) { return e.t === 'diaper' && e.d.color; });
     if (stool.length) { L.push(''); L.push('POOP COLORS (7 DAYS)'); var c = {}; stool.forEach(function (e) { var k = (stoolOf(e.d.color) || {}).label || e.d.color; c[k] = (c[k] || 0) + 1; }); Object.keys(c).forEach(function (k) { L.push('• ' + k + ': ' + c[k]); }); }
     var notes = wk.filter(function (e) { return e.t === 'note' || (e.n && e.t !== 'note'); }).slice(-12);
@@ -1354,6 +1398,7 @@
     else if (k === 'appts') v = [{ d: x.ts }, x.title || '', x.where || '', x.notes || '', x.done ? 'Yes' : ''];
     else if (k === 'vaccines') v = [x.date || '', x.name || '', x.dose || '', x.notes || ''];
     else if (k === 'questions') v = [x.text || '', x.answer || '', x.done ? 'Yes' : ''];
+    else if (k === 'rx') v = [x.name || '', x.dose || '', (x.times || []).join(', '), x.start || '', x.end || '', x.active === false ? 'No' : 'Yes', x.notes || ''];
     else v = [x.text || '', x.due || '', x.done ? 'Yes' : '', x.note || ''];
     var o = Object.assign({}, x);
     o._view = v;
@@ -1362,7 +1407,9 @@
   function dirty() {
     var since = S.sync.pushedAt || 0, ch = {}, n = 0;
     COLLS.forEach(function (k) {
-      ch[k] = S[k].filter(function (x) { return (x.u || 0) > since; }).map(function (x) { n++; return withView(k, x); });
+      // Medicine schedules are new in 1.4: send them all until the Sheet script confirms it stores them.
+      var from = k === 'rx' && !S.sync.rxOk ? -1 : since;
+      ch[k] = S[k].filter(function (x) { return (x.u || 0) > from; }).map(function (x) { n++; return withView(k, x); });
     });
     return { changes: ch, count: n };
   }
@@ -1406,6 +1453,7 @@
         return res;
       }
       changed = applyRemote(res);
+      S.sync.rxOk = !!(res.data && Array.isArray(res.data.rx));
       S.sync.since = res.now;
       S.sync.pushedAt = start;
       S.sync.lastOk = Date.now();
@@ -1413,7 +1461,7 @@
       save();
       res.sent = d.count;
       res.got = changed;
-      if (changed) { syncReminder(); syncPumpAlarms(); }
+      if (changed) { syncReminder(); syncPumpAlarms(); syncRxAlarms(); }
       if (manual) toast(changed ? 'Synced · ' + changed + ' update' + (changed === 1 ? '' : 's') + ' from the other phone' : 'Synced · everything is up to date');
       return res;
     }).then(function (res) {
@@ -1427,32 +1475,37 @@
     var on = syncOn();
     var h = sheetHead('Google Sheets sync', 'sync');
     if (!on) {
-      h += '<p class="muted" style="margin:-4px 0 14px">Keep both phones in step and get a Google Sheet you can view and share. You need a Sheet with the Baby Log script deployed as a web app.</p>' +
-        '<div class="field"><label>Web app URL or sync code</label><textarea class="input" name="syncUrl" style="height:76px" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" spellcheck="false"></textarea></div>' +
-        '<div class="field"><label>Passphrase</label><input class="input" type="text" name="syncSecret" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Not needed if you pasted a sync code"></div>' +
+      h += '<p class="muted" style="margin:-4px 0 14px">Share one log between both parents’ phones, through a Google Sheet that you own. Setting it up takes about 10 minutes on a computer, once.</p>' +
+        '<div class="field"><label>Paste the link from Google, or the code from the other phone</label><textarea class="input" name="syncUrl" style="height:84px" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" spellcheck="false"></textarea></div>' +
+        '<button class="linkbtn small" style="margin:-4px 2px 12px" data-act="syncOwnPass">I typed my own passphrase into the script</button>' +
+        '<div class="field" id="ownPass" hidden><label>Your passphrase</label><input class="input" type="text" name="syncSecret" autocapitalize="off" autocomplete="off" spellcheck="false"></div>' +
         '<div class="hint warn" id="syncErr" hidden></div>' +
-        '<div class="btns"><button class="btn ghost" data-act="syncHelp">How to set up</button><button class="btn" data-act="syncConnect">Connect</button></div>';
+        '<div class="btns"><button class="btn ghost" data-act="syncHelp">Show me how</button><button class="btn" data-act="syncConnect">Connect</button></div>';
     } else {
       var host = S.sync.url.replace(/^https:\/\//, '').slice(0, 34) + '…';
       h += '<div class="note-box"><b>' + esc(syncStatusText()) + '</b><br>' + esc(host) +
-        '<br><br>Changes sync automatically when the app opens, a few seconds after you log something, and every 2 minutes while it is open.</div>' +
+        '<br><br>Changes sync automatically when the app opens, a few seconds after you log something, and every 2 minutes while it is open.' +
+        (!S.sync.rxOk && S.sync.lastOk ? '<br><br><b>Medicine schedules aren’t syncing yet.</b> Paste the new Code.gs into your Sheet’s Apps Script, then Deploy → Manage deployments → edit → New version.' : '') + '</div>' +
         '<div class="btns"><button class="btn ghost" data-act="syncNowBtn">' + icon('refresh') + 'Sync now</button><button class="btn ghost" data-act="syncShare">' + icon('share') + 'Share connection</button></div>' +
-        '<p class="hint">Share connection sends the link and passphrase to the other phone. Send it only to your partner.</p>' +
+        '<p class="hint">To add the other parent’s phone: tap Share connection, send the code to them, and they paste it into Baby Log. Send it only to your partner.</p>' +
         '<div class="btns"><button class="btn danger" style="flex:1" data-act="syncDisconnect">Disconnect this phone</button></div>';
     }
     openSheet(h, { kind: 'sync', first: !!first });
   }
   function openSyncHelp(first) {
     var steps = [
-      'On a computer, create a new Google Sheet.',
-      'Open Extensions → Apps Script. Delete what is there and paste the Baby Log sync script (Code.gs).',
-      'Change SECRET at the top to a passphrase only you two know, then Save.',
-      'Click Deploy → New deployment → gear icon → Web app. Set Execute as: Me and Who has access: Anyone. Click Deploy and approve the permissions. If you see "Google hasn’t verified this app", choose Advanced → Go to the project.',
-      'Copy the Web app URL (it ends in /exec), paste it here with the passphrase, and tap Connect.',
-      'On the other phone, use Share connection from this screen, or paste the same URL and passphrase.'
+      'On a computer, open github.com/zafinar/babylog and scroll to “Share Baby Log between two phones”. The sync script is there, ready to copy.',
+      'Make a new Google Sheet: type sheets.new in the address bar.',
+      'In the Sheet, click Extensions → Apps Script. Delete what’s there, paste the Baby Log script, and click Save.',
+      'Click Deploy → New deployment. Click the gear → Web app. Set “Who has access” to Anyone. Click Deploy.',
+      'Google asks for permission. Click through it: Advanced → Go to … → Allow. (It warns because the script is yours, not a store app.)',
+      'Copy the Web app link Google shows you. Send it to your phone, paste it here, tap Connect.',
+      'For the other parent: tap Share connection on this phone and send them the code.'
     ];
-    var h = sheetHead('Set up Google Sheets sync', 'sync') + '<ol style="padding-left:20px;margin:0 0 6px;line-height:1.5">' + steps.map(function (t) { return '<li style="margin-bottom:10px">' + esc(t) + '</li>'; }).join('') + '</ol>' +
-      '<p class="hint">The Sheet gets tabs for the log, appointments, vaccines, questions and to-dos. The app stays the main copy: edits typed into the Sheet are not sent back to the phones.</p>' +
+    var h = sheetHead('Set up sync, step by step', 'sync') +
+      '<p class="muted" style="margin:-4px 0 12px">You need a computer, a Google account and about 10 minutes. You only do this once.</p>' +
+      '<ol class="steps">' + steps.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ol>' +
+      '<a class="btn ghost" style="width:100%;text-decoration:none;margin-top:4px" href="' + GUIDE_URL + '" target="_blank" rel="noopener">' + icon('share') + 'Open the full guide (with the script)</a>' +
       '<div class="btns"><button class="btn" data-act="syncBack">Back</button></div>';
     openSheet(h, { kind: 'syncHelp', first: !!first });
   }
@@ -1463,7 +1516,7 @@
     var url = m[0];
     var hashAt = url.indexOf('#');
     if (hashAt > 0) { if (!sec) { try { sec = decodeURIComponent(url.slice(hashAt + 1)); } catch (e) { sec = url.slice(hashAt + 1); } } url = url.slice(0, hashAt); }
-    if (!sec) { showSyncErr('Enter the passphrase you put in the script'); return; }
+    if (!sec) sec = genPassphrase();
     var first = sheetCtx && sheetCtx.first;
     S.sync = { url: url, secret: sec, since: 0, pushedAt: 0, lastOk: 0, lastErr: '' };
     btn.textContent = 'Connecting…';
@@ -1483,6 +1536,13 @@
       toast('Connected · sent ' + res.sent + ', received ' + res.got);
       if (first && !S.baby.dob) setTimeout(function () { openSettings(true); }, 300);
     });
+  }
+  /* A random passphrase the first phone gives the Sheet; the other phone gets it inside the sync code. */
+  function genPassphrase() {
+    var abc = 'abcdefghjkmnpqrstuvwxyz23456789', out = '', bytes = new Uint8Array(20);
+    (window.crypto || window.msCrypto).getRandomValues(bytes);
+    for (var i = 0; i < 20; i++) { out += abc[bytes[i] % abc.length]; if (i % 5 === 4 && i < 19) out += '-'; }
+    return out;
   }
   function showSyncErr(msg) { var el = $('#syncErr'); if (el) { el.textContent = msg; el.hidden = false; } else toast(msg); }
 
@@ -1660,6 +1720,182 @@
       '<span style="flex:1;min-width:0"><span style="display:block;font-weight:600">' + esc(title) + '</span><span class="muted small" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(sub) + '</span></span>' + icon('chevron') + '</button>';
   }
 
+  /* ================= medicine schedules (prescriptions) ================= */
+  function normName(x) { return String(x || '').trim().toLowerCase(); }
+  function fmtHHMM(mins) { return pad(Math.floor(mins / 60)) + ':' + pad(mins % 60); }
+  function rxLabel(rx) { return rx.name + (rx.dose ? ' · ' + rx.dose : ''); }
+  function rxTimes(rx) {
+    var seen = {};
+    return (rx.times || []).filter(function (t) { if (!/^\d{1,2}:\d{2}$/.test(t) || seen[t]) return false; seen[t] = 1; return true; })
+      .sort(function (a, b) { return hm(a) - hm(b); });
+  }
+  function rxActiveOn(rx, d0) {
+    if (rx.x || rx.active === false) return false;
+    var st = rx.start ? dayStart(fromInput(rx.start)) : 0, en = rx.end ? dayStart(addDays(fromInput(rx.end), 1)) : Infinity;
+    return d0 >= st && d0 < en;
+  }
+  function rxGivenOn(rx, d0) {
+    var d1 = dayStart(addDays(d0, 1)), n = normName(rx.name);
+    return live(S.entries).filter(function (e) {
+      return e.t === 'med' && e.s >= d0 && e.s < d1 && (e.d.rx ? e.d.rx === rx.id : normName(e.d.name) === n);
+    }).sort(function (a, b) { return a.s - b.s; });
+  }
+  /* Every scheduled dose on the day of `now`, with the entry that covered it (if any). */
+  function rxDoses(now) {
+    var d0 = dayStart(now), out = [];
+    live(S.rx).forEach(function (rx) {
+      if (!rxActiveOn(rx, d0)) return;
+      var times = rxTimes(rx), done = {}, loose = [];
+      rxGivenOn(rx, d0).forEach(function (e) {
+        if (e.d.slot && times.indexOf(e.d.slot) >= 0 && !done[e.d.slot]) done[e.d.slot] = e; else loose.push(e);
+      });
+      times.forEach(function (t) { if (!done[t] && loose.length) done[t] = loose.shift(); });
+      times.forEach(function (t) {
+        var d = new Date(d0); d.setHours(0, 0, 0, 0); d.setMinutes(hm(t));
+        out.push({ rx: rx, time: t, at: d.getTime(), done: done[t] || null, key: rx.id + '|' + t });
+      });
+    });
+    return out.sort(function (a, b) { return a.at - b.at || (a.rx.name < b.rx.name ? -1 : 1); });
+  }
+  function doseStatus(ds, now) {
+    if (ds.done) return { cls: 'given', txt: 'Given ' + fmtTime(ds.done.s) };
+    var diff = now - ds.at;
+    if (diff >= 60 * MIN) return { cls: 'late', txt: fmtTime(ds.at) + ' · ' + durTxt(diff / 1000) + ' late' };
+    if (diff >= -30 * MIN) return { cls: 'due', txt: fmtTime(ds.at) + ' · due now' };
+    return { cls: 'later', txt: fmtTime(ds.at) + ' · in ' + durTxt(-diff / 1000) };
+  }
+  function medsCard() {
+    var now = Date.now(), ds = rxDoses(now);
+    if (!ds.length) return '';
+    var rem = ds.filter(function (d) { return !d.done; });
+    var urgent = rem.some(function (d) { return d.at - now <= 30 * MIN; });
+    var h = '<div class="card timer medcard' + (urgent ? ' urgent' : '') + '" style="' + tcOf('med') + '"><div class="timer-head">' + icon('pill') +
+      '<span class="ttl">Medicines today</span><span class="muted small" style="margin-left:auto">' + (ds.length - rem.length) + ' of ' + ds.length + ' given</span></div>';
+    if (!rem.length) h += '<div class="medall">' + icon('check') + 'All of today’s doses are done</div>';
+    else h += rem.map(function (d) {
+      var st = doseStatus(d, now);
+      return '<button class="medrow ' + st.cls + '" data-act="ckDose" data-key="' + esc(d.key) + '"><span class="dot"></span><span class="mtxt"><b>' + esc(rxLabel(d.rx)) + '</b><span>' + esc(st.txt) + '</span></span><span class="go">Give</span></button>';
+    }).join('');
+    return h + '</div>';
+  }
+  function ckMedsBlock(pre) {
+    var now = Date.now(), ds = rxDoses(now);
+    if (!ds.length) return '';
+    var rem = ds.filter(function (d) { return !d.done; }), given = ds.filter(function (d) { return d.done; });
+    var h = '<div class="ckmeds" style="' + tcOf('med') + '"><div class="ckmeds-head">' + icon('pill') + '<b>' + (rem.length ? 'Medicines still due today' : 'Medicines today') + '</b>' +
+      '<button class="linkbtn small" data-act="rxManage">Manage</button></div>';
+    if (rem.length) {
+      h += rem.map(function (d) {
+        var st = doseStatus(d, now), on = pre && pre[d.key];
+        return '<button class="ckdose ' + st.cls + (on ? ' on' : '') + '" data-act="ckDoseTog" data-key="' + esc(d.key) + '"><span class="mtxt"><b>' + esc(rxLabel(d.rx)) + '</b><span>' + esc(st.txt) + '</span></span><span class="box">' + icon('check') + '</span></button>';
+      }).join('');
+      h += '<div class="ckmeds-foot">Tick the doses you are giving now.' + (given.length ? ' Already given today: ' + esc(given.map(function (d) { return d.rx.name + ' ' + fmtTime(d.done.s); }).join(', ')) + '.' : '') + '</div>';
+    } else {
+      h += '<div class="medall">' + icon('check') + 'All ' + plural(ds.length, 'dose') + ' given today</div>';
+    }
+    return h + '</div>';
+  }
+  function rxTimeRows(times) {
+    return (times && times.length ? times : ['08:00']).map(function (t) {
+      return '<div class="rxtime"><input class="input" type="time" name="rxt" value="' + esc(t) + '"><button class="iconbtn" data-act="rxDelTime" aria-label="Remove time">' + icon('x') + '</button></div>';
+    }).join('');
+  }
+  function openRx(rx) {
+    var isNew = !rx;
+    rx = rx || { id: uid(), name: '', dose: '', times: ['08:00'], start: toDateInput(Date.now()), end: '', notes: '', active: true };
+    var presets = [['Once', ['08:00']], ['Twice', ['08:00', '20:00']], ['3 times', ['08:00', '14:00', '20:00']], ['Every 8h', ['06:00', '14:00', '22:00']], ['Every 6h', ['00:00', '06:00', '12:00', '18:00']]];
+    var h = sheetHead(isNew ? 'Medicine schedule' : 'Edit medicine schedule', 'med') +
+      '<p class="muted" style="margin:-4px 0 12px">Enter it exactly as prescribed. Baby Log reminds you and keeps count of doses; it doesn’t check amounts or interactions.</p>' +
+      textField('rxname', 'Medicine', rx.name, 'e.g. Amoxicillin', medNames()) +
+      textField('rxdose', 'Dose', rx.dose, 'e.g. 2.5 ml') +
+      '<div class="field"><label>Times each day</label><div id="rxTimes">' + rxTimeRows(rx.times) + '</div>' +
+      '<div class="chips" style="margin-top:8px"><button class="chip" data-act="rxAddTime">' + icon('plus') + 'Add a time</button>' +
+      presets.map(function (p) { return '<button class="chip" data-act="rxPreset" data-v="' + p[1].join(',') + '">' + p[0] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="row"><div class="field"><label>Start</label><input class="input" type="date" name="rxstart" value="' + esc(rx.start || '') + '"></div>' +
+      '<div class="field"><label>Last day (optional)</label><input class="input" type="date" name="rxend" value="' + esc(rx.end || '') + '"></div></div>' +
+      '<div class="chips" style="margin:-6px 0 14px"><span class="muted small" style="align-self:center;margin-right:2px">Course:</span>' +
+      [5, 7, 10, 14].map(function (n) { return '<button class="chip" data-act="rxDays" data-v="' + n + '">' + n + ' days</button>'; }).join('') +
+      '<button class="chip" data-act="rxDays" data-v="0">Ongoing</button></div>' +
+      '<div class="field"><label>Notes</label><textarea class="input" name="rxnotes" placeholder="e.g. with a feed, shake well, prescribed by…">' + esc(rx.notes || '') + '</textarea></div>' +
+      (isNew ? '' : '<div class="setrow"><span style="font-weight:600">Active</span><button class="switch ' + (rx.active !== false ? 'on' : '') + '" data-act="switch" data-name="rxactive"></button></div>') +
+      (A ? '' : '<button class="btn ghost small" style="width:100%;margin-top:6px" data-act="rxIcs">' + icon('cal') + 'Add these times to Calendar</button>') +
+      saveBtns(!isNew);
+    openSheet(h, { kind: 'rx', item: rx, isNew: isNew });
+  }
+  function readRxForm() {
+    var it = JSON.parse(JSON.stringify(sheetCtx.item));
+    it.name = fv('rxname');
+    it.dose = fv('rxdose');
+    it.times = $$('#sheet input[name="rxt"]').map(function (x) { return x.value; }).filter(Boolean);
+    it.times = rxTimes(it);
+    it.start = fv('rxstart') || toDateInput(Date.now());
+    it.end = fv('rxend');
+    it.notes = fv('rxnotes');
+    var sw = $('#sheet .switch[data-name="rxactive"]');
+    if (sw) it.active = sw.classList.contains('on');
+    if (!it.name) { toast('Enter the medicine name'); return null; }
+    if (!it.times.length) { toast('Add at least one time'); return null; }
+    if (it.end && fromInput(it.end) < fromInput(it.start)) { toast('The last day is before the start'); return null; }
+    return it;
+  }
+  function saveRx() {
+    var it = readRxForm();
+    if (!it) return;
+    var isNew = sheetCtx.isNew;
+    upsert('rx', it);
+    closeSheet();
+    lastRxSig = null;
+    if (A && A.canNotify && !A.canNotify()) { pendingNotifSave = true; A.requestNotify(); }
+    commit();
+    toast(isNew ? 'Schedule saved · ' + plural(it.times.length, 'dose') + ' a day' : 'Schedule saved');
+  }
+  function rxIcs(rx) {
+    var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    function local(ms) { var d = new Date(ms); return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + '00'; }
+    var first = Math.max(dayStart(fromInput(rx.start)), dayStart(Date.now()));
+    var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Baby Log//Medicine schedule//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+    rxTimes(rx).forEach(function (t, i) {
+      var d = new Date(first); d.setMinutes(hm(t));
+      var rule = 'RRULE:FREQ=DAILY' + (rx.end ? ';UNTIL=' + rx.end.replace(/-/g, '') + 'T235959' : '');
+      L.push('BEGIN:VEVENT', 'UID:babylog-rx-' + rx.id + '-' + i + '-' + stamp + '@babylog', 'DTSTAMP:' + stamp, 'DTSTART:' + local(d.getTime()), 'DURATION:PT10M', rule,
+        'SUMMARY:' + (rx.name + (rx.dose ? ' ' + rx.dose : '')).replace(/[,;\\]/g, ' '), 'DESCRIPTION:Medicine from your Baby Log schedule. Check it off in a Baby Log check-in.',
+        'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Medicine due', 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT');
+    });
+    L.push('END:VCALENDAR');
+    return L.join('\r\n') + '\r\n';
+  }
+  /* Android: a daily notification per dose time, skipping today's if it was already given, ending with the course. */
+  var lastRxSig = null;
+  function syncRxAlarms() {
+    var want = [], now = Date.now(), d0 = dayStart(now), todays = rxDoses(now), n = 0;
+    live(S.rx).forEach(function (rx) {
+      if (rx.active === false) return;
+      var until = rx.end ? dayStart(addDays(fromInput(rx.end), 1)) - 1 : 0;
+      if (until && until < now) return;
+      var startDay = rx.start ? dayStart(fromInput(rx.start)) : d0;
+      rxTimes(rx).forEach(function (t) {
+        var day = Math.max(startDay, d0), at;
+        var mk = function (dd) { var d = new Date(dd); d.setHours(0, 0, 0, 0); d.setMinutes(hm(t)); return d.getTime(); };
+        at = mk(day);
+        var today = todays.filter(function (x) { return x.rx.id === rx.id && x.time === t; })[0];
+        if (at <= now + 30000 || (day === d0 && today && today.done)) at = mk(addDays(day, 1));
+        if (until && at > until) return;
+        want.push(['rx' + (n++), at, rxLabel(rx), fmtMinutes(hm(t)) + ' dose. Open Baby Log and tick it off in a check-in.', until]);
+      });
+    });
+    var sig = JSON.stringify(want);
+    if (sig === lastRxSig) return;
+    lastRxSig = sig;
+    if (!A || !A.scheduleAlarm) return;
+    try {
+      A.cancelAlarms('rx');
+      want.forEach(function (w) {
+        if (A.scheduleAlarm2) A.scheduleAlarm2(w[0], w[1], 'Medicine due: ' + w[2], w[3], DAY, w[4]);
+        else A.scheduleAlarm(w[0], w[1], 'Medicine due: ' + w[2], w[3], DAY);
+      });
+    } catch (e) { /* ignore */ }
+  }
+
   /* ================= check-in: log a whole care round at once ================= */
   function lastLogInfo() {
     var es = entries().filter(function (e) { return e.t !== 'growth'; });
@@ -1707,6 +1943,7 @@
     var h = '<div class="sheet-head"><h2>Check in</h2><button class="iconbtn" data-act="closeSheet" aria-label="Close">' + icon('x') + '</button></div>';
     h += '<div class="note-box" style="margin:-6px 0 12px">' + (info ? 'Last log <b>' + fmtTime(info.at) + '</b> (' + ago(info.at) + '): ' + esc(info.text) : 'Tick everything that happened this round, then save once.') +
       (lr ? '<div><button class="linkbtn small" style="margin-top:8px" data-act="ckSame">' + icon('refresh') + ' Same as last time</button></div>' : '') + '</div>';
+    h += ckMedsBlock(pre.doses);
     h += timeField('s', 'When', pre.s || Date.now());
     if (sl) h += ckSection('wake', 'sleep', 'Woke up', 'Ends the sleep that started ' + fmtTime(sl.s) + ' (' + durTxt((Date.now() - sl.s) / 1000) + ')', '', C.wake);
     h += ckSection('diaper', 'diaper', 'Diaper', '', '<div class="field"><div class="toggles" style="' + tcOf('diaper') + '">' +
@@ -1737,7 +1974,7 @@
     updateCkCount();
   }
   function updateCkCount() {
-    var n = $$('#sheet .ck.on').length, b = $('#ckSaveBtn');
+    var n = $$('#sheet .ck.on').length + $$('#sheet .ckdose.on').length, b = $('#ckSaveBtn');
     if (b) b.textContent = n ? 'Save ' + plural(n, 'item') : 'Save';
   }
   function ckSame() {
@@ -1752,17 +1989,18 @@
       if (e.t === 'pump') { C.pump = true; V.pump = { l: d.l, r: d.r }; }
       if (e.t === 'med') { C.med = true; V.med = { name: d.name, dose: d.dose }; }
     });
-    var s = fromInput(fv('s'));
-    openCheckin({ checked: C, vals: V, s: isNaN(s) ? Date.now() : s });
+    var s = fromInput(fv('s')), doses = {};
+    $$('#sheet .ckdose.on').forEach(function (x) { doses[x.getAttribute('data-key')] = true; });
+    openCheckin({ checked: C, vals: V, s: isNaN(s) ? Date.now() : s, doses: doses });
     toast('Filled in from your last check-in');
   }
   function saveCheckin() {
     var t = fromInput(fv('s'));
     if (isNaN(t)) { toast('Pick a time'); return; }
     if (t > Date.now() + 5 * MIN) { toast('That time is in the future'); return; }
-    var on = {};
+    var on = {}, doseKeys = $$('#sheet .ckdose.on').map(function (x) { return x.getAttribute('data-key'); });
     $$('#sheet .ck.on').forEach(function (el) { on[el.getAttribute('data-k')] = true; });
-    if (!Object.keys(on).length) { toast('Tick at least one thing'); return; }
+    if (!Object.keys(on).length && !doseKeys.length) { toast('Tick at least one thing'); return; }
     var sl = S.timers.sleep, prevTimer = sl ? JSON.parse(JSON.stringify(sl)) : null;
     var round = uid(), made = [], k = 0;
     function add(type, d, extra) { var e = Object.assign({ id: uid(), t: type, s: t + (k++) * 1000, d: d, r: round }, extra || {}); made.push(e); return e; }
@@ -1796,6 +2034,17 @@
       if (!mn) { toast('Medicine: enter the name'); return; }
       add('med', { name: mn, dose: fv('mdose') });
     }
+    var skipped = [];
+    if (doseKeys.length) {
+      var todays = rxDoses(Date.now());
+      doseKeys.forEach(function (key) {
+        var ds = todays.filter(function (x) { return x.key === key; })[0];
+        if (!ds) return;
+        // Safety: if the other phone already logged this dose, don't log it twice.
+        if (ds.done) { skipped.push(ds.rx.name + ' ' + fmtMinutes(hm(ds.time)) + ' (already given ' + fmtTime(ds.done.s) + (ds.done.by ? ' by ' + ds.done.by : '') + ')'); return; }
+        add('med', { name: ds.rx.name, dose: ds.rx.dose || '', rx: ds.rx.id, slot: ds.time });
+      });
+    }
     if (on.temp) {
       var tv = fnum('tc');
       if (tv == null) { toast('Temperature: enter the reading'); return; }
@@ -1815,10 +2064,15 @@
     made.forEach(function (e) { upsert('entries', e); });
     if (on.sleep) S.timers.sleep = { s: Date.now() };
     if (on.pump && A && A.clearNotification) { try { A.clearNotification('pump'); } catch (err) { } }
+    if (doseKeys.length && A && A.clearNotification) { try { A.clearNotification('rx'); } catch (err) { } }
     closeSheet();
     haptic();
     commit();
     var n = made.length;
+    if (skipped.length) {
+      ask('Some doses were already logged', 'Not logged again:\n' + skipped.join('\n'), 'OK');
+      if (!n) return;
+    }
     toast((n ? 'Logged ' + plural(n, 'item') : 'Sleep timer started') + (n && on.sleep ? ' · sleep timer on' : ''), 'Undo', function () {
       made.forEach(function (e) { removeItem('entries', e.id); });
       if (prevTimer) S.timers.sleep = prevTimer; else delete S.timers.sleep;
@@ -1883,7 +2137,7 @@
     btManual: function () { closeSheet(); setTimeout(function () { newEntry('breast'); }, 200); },
     bottleFromChooser: function () { closeSheet(); setTimeout(function () { newEntry('bottle'); }, 200); },
     edit: function (b) { var e = findIn('entries', b.getAttribute('data-id')); if (e) openEntry(JSON.parse(JSON.stringify(e)), false); },
-    sheetSave: function () { if (!sheetCtx) return; if (sheetCtx.kind === 'entry') saveEntry(); else saveOther(); },
+    sheetSave: function () { if (!sheetCtx) return; if (sheetCtx.kind === 'entry') saveEntry(); else if (sheetCtx.kind === 'rx') saveRx(); else saveOther(); },
     sheetDelete: function () {
       if (!sheetCtx) return;
       var kind = sheetCtx.kind === 'entry' ? 'entries' : sheetCtx.kind, id = sheetCtx.item.id;
@@ -1925,6 +2179,30 @@
     ckToggle: function (b) { b.closest('.ck').classList.toggle('on'); updateCkCount(); haptic(); },
     ckSame: function () { ckSame(); },
     ckSave: function () { saveCheckin(); },
+    ckDoseTog: function (b) { b.classList.toggle('on'); updateCkCount(); haptic(); },
+    ckDose: function (b) { var d = {}; d[b.getAttribute('data-key')] = true; haptic(); openCheckin({ doses: d }); },
+    rxNew: function () { openRx(null); },
+    rxEdit: function (b) { openRx(JSON.parse(JSON.stringify(findIn('rx', b.getAttribute('data-id'))))); },
+    rxManage: function () { closeSheet(); tab = 'health'; render(); setTimeout(function () { var el = $('[data-act="rxNew"]'); if (el) el.scrollIntoView({ block: 'center' }); }, 60); },
+    rxAddTime: function () {
+      var box = $('#rxTimes'), last = $$('input[name="rxt"]', box).map(function (x) { return x.value; }).filter(Boolean).pop();
+      var nx = last ? fmtHHMM((hm(last) + 240) % 1440) : '08:00';
+      box.insertAdjacentHTML('beforeend', rxTimeRows([nx]));
+    },
+    rxDelTime: function (b) { if ($$('#rxTimes .rxtime').length > 1) b.closest('.rxtime').remove(); else toast('Keep at least one time'); },
+    rxPreset: function (b) { $('#rxTimes').innerHTML = rxTimeRows(b.getAttribute('data-v').split(',')); },
+    rxDays: function (b) {
+      var n = +b.getAttribute('data-v'), st = fromInput(fv('rxstart'));
+      if (isNaN(st)) st = dayStart(Date.now());
+      $('#sheet [name="rxend"]').value = n ? toDateInput(addDays(st, n - 1)) : '';
+      $$('#sheet [data-act="rxDays"]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    },
+    rxIcs: function () {
+      var rx = readRxForm();
+      if (!rx) return;
+      saveFileWeb(rxIcs(rx), (rx.name || 'medicine').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-schedule.ics', 'text/calendar', false);
+      toast(IS_IOS ? 'Open the downloaded file and tap “Add All”' : 'Calendar file saved');
+    },
     pumpLogNow: function () { closeSheet(); setTimeout(function () { newEntry('pump'); }, 200); },
     pumpPlan: function () { closeSheet(); setTimeout(openPumpPlan, 200); },
     pumpSlot: function (b) {
@@ -1940,13 +2218,14 @@
     openSync: function () { closeSheet(); setTimeout(function () { openSync(false); }, 200); },
     openSyncFirst: function () { closeSheet(); setTimeout(function () { openSync(true); }, 200); },
     syncHelp: function () { openSyncHelp(sheetCtx && sheetCtx.first); },
+    syncOwnPass: function (b) { $('#ownPass').hidden = false; b.remove(); },
     syncBack: function () { openSync(sheetCtx && sheetCtx.first); },
     syncConnect: function (b) { syncConnect(b); },
     syncTap: function () { syncNow(true); },
     syncNowBtn: function () { syncNow(true).then(function () { if (sheetCtx && sheetCtx.kind === 'sync') openSync(sheetCtx.first); }); },
     syncShare: function () {
       var code = S.sync.url + '#' + encodeURIComponent(S.sync.secret);
-      var txt = 'Baby Log sync code (keep this private). On the other phone open Baby Log > Settings > Google Sheets sync and paste it:\n\n' + code;
+      var txt = 'Join our Baby Log! Keep this code private.\n\n1. Open Baby Log (on the welcome screen tap “Already set up on another phone?”, or go to Settings > Google Sheets sync).\n2. Paste this code and tap Connect:\n\n' + code;
       shareText(txt, 'Baby Log sync code');
     },
     syncDisconnect: function () {
@@ -2053,6 +2332,15 @@
   window.onSystemTheme = function () { applyTheme(); render(); };
   if (window.matchMedia) { try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { applyTheme(); render(); }); } catch (e) { } }
 
+  var resizeTimer = null, lastWide = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      var w = isWide();
+      if (tab === 'trends' || tab === 'health' || w !== lastWide) render();
+      lastWide = w;
+    }, 150);
+  });
   document.addEventListener('input', function (ev) {
     if (sheetCtx && sheetCtx.kind === 'pump' && ev.target.closest('#sheet')) renderPumpPreview();
   });
@@ -2072,6 +2360,7 @@
   render();
   syncReminder();
   syncPumpAlarms();
+  syncRxAlarms();
   syncNow(false);
   setInterval(function () { if (document.visibilityState !== 'hidden') syncNow(false); }, 120000);
   setInterval(tick, 1000);
@@ -2080,5 +2369,5 @@
 
   // exposed for testing in a browser
   window.__babylog = { state: function () { return S; }, load: load, render: render, merge: mergeInto, normalize: normalize, summary: buildSummary, save: save,
-    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
+    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
 })();
