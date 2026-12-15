@@ -3,7 +3,9 @@
 (function () {
   var A = window.Android || null;
   var KEY = 'babylog.v1';
-  var APP_VERSION = '1.5';
+  var APP_VERSION = '1.6';
+  var SCRIPT_V = 4; // the Google Sheets script version this app expects
+  var APK_URL = 'https://zafinar.github.io/babylog/BabyLog.apk';
   var GUIDE_URL = 'https://github.com/zafinar/babylog#share-baby-log-between-two-phones';
   var HELP_URL = 'https://github.com/zafinar/babylog#readme';
   var IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -28,6 +30,7 @@
     cal: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .9-1 1.6v.4M12 17h.01"/>',
     todo: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 12l3 3 5-6"/>',
+    copy: '<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>',
     home: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/>',
     list: '<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
     chart: '<path d="M3 21h18M6.5 17v-5M11.5 17V6M16.5 17v-8"/>',
@@ -102,10 +105,12 @@
     return {
       v: 1,
       baby: { name: '', dob: '', bw: null, u: 0 },
-      settings: { theme: 'auto', units: { w: 'lb', v: 'oz', t: 'F', l: 'in' }, rem: { on: false, mins: 180 }, device: '', lastExport: 0, dismissed: {} },
+      settings: { theme: 'auto', units: { w: 'lb', v: 'oz', t: 'F', l: 'in' }, rem: { on: false, mins: 180 }, device: '', did: '', lastExport: 0, dismissed: {},
+        mute: { feed: false, pump: false, meds: false, todos: false, appts: false } },
       entries: [], timers: {}, appts: [], vaccines: [], questions: [], todos: [], rx: [],
-      sync: { url: '', secret: '', since: 0, pushedAt: 0, lastOk: 0, lastErr: '' },
-      pump: { on: false, n: 8, start: '06:00', mode: 'day24', end: '22:00', notify: true }
+      sync: { url: '', secret: '', since: 0, pushedAt: 0, lastOk: 0, lastErr: '', sv: 0, devices: null },
+      pump: { on: false, n: 8, start: '06:00', mode: 'day24', end: '22:00' },
+      shared: { u: {}, sig: {} }
     };
   }
   function normalize(d) {
@@ -120,6 +125,12 @@
     if (!s.timers || typeof s.timers !== 'object') s.timers = {};
     s.sync = Object.assign(defaults().sync, s.sync || {});
     s.pump = Object.assign(defaults().pump, s.pump || {});
+    // Pumping notifications used to be a schedule setting; now each phone can mute them on its own.
+    s.settings.mute = Object.assign(defaults().settings.mute, s.settings.mute || {});
+    if (s.pump.notify === false) s.settings.mute.pump = true;
+    delete s.pump.notify;
+    if (!s.settings.did) s.settings.did = uid();
+    s.shared = Object.assign({ u: {}, sig: {} }, s.shared || {});
     return s;
   }
   function load() {
@@ -128,6 +139,12 @@
     var d = null;
     try { d = txt ? JSON.parse(txt) : null; } catch (e) { d = null; }
     S = normalize(d);
+    // 1.6: default to-dos no longer carry the baby's name
+    if (!S.settings.m16) {
+      S.settings.m16 = 1;
+      if (S.baby.name) S.todos.forEach(function (t) { if (t.text === 'Add ' + S.baby.name + ' to health insurance') { t.text = 'Add baby to health insurance'; t.u = Date.now(); } });
+    }
+    trackShared();
   }
   function save() {
     var txt = JSON.stringify(S);
@@ -137,12 +154,43 @@
     } catch (e) { toast('Could not save'); }
   }
   function commit(opt) {
+    trackShared();
     save();
     if (!opt || opt.reminder !== false) syncReminder();
     syncPumpAlarms();
     syncRxAlarms();
+    syncTaskAlarms();
     render();
     if (!opt || opt.sync !== false) syncSoon();
+  }
+  /* Settings that both phones share through Google Sheets. Everything else in S.settings stays on this phone
+     (theme, this phone's name, notification mutes, dismissed cards). */
+  var SHARED = {
+    rem: { get: function () { return { on: !!S.settings.rem.on, mins: S.settings.rem.mins }; }, set: function (v) { S.settings.rem = Object.assign(defaults().settings.rem, v || {}); } },
+    units: { get: function () { var u = S.settings.units; return { w: u.w, v: u.v, t: u.t, l: u.l }; }, set: function (v) { S.settings.units = Object.assign(defaults().settings.units, v || {}); } },
+    pump: { get: function () { var p = S.pump; return { on: !!p.on, n: p.n, start: p.start, mode: p.mode, end: p.end }; }, set: function (v) { S.pump = Object.assign(defaults().pump, v || {}, { _seen: true }); } },
+    tBreast: { get: function () { return S.timers.breast || null; }, set: function (v) { if (v) S.timers.breast = v; else delete S.timers.breast; } },
+    tSleep: { get: function () { return S.timers.sleep || null; }, set: function (v) { if (v) S.timers.sleep = v; else delete S.timers.sleep; } }
+  };
+  function sharedSig(k) { return JSON.stringify(SHARED[k].get()); }
+  function defaultSig(k) { var keep = S; S = defaults(); var sg = sharedSig(k); S = keep; return sg; }
+  /* Notes when a shared setting changed on this phone, so the newest edit wins across phones. */
+  function trackShared() {
+    Object.keys(SHARED).forEach(function (k) {
+      var sg = sharedSig(k);
+      if (S.shared.sig[k] === undefined) { S.shared.sig[k] = sg; S.shared.u[k] = sg === defaultSig(k) ? 0 : 1; return; }
+      if (sg !== S.shared.sig[k]) { S.shared.sig[k] = sg; S.shared.u[k] = Date.now(); }
+    });
+  }
+  function sharedOut() { var o = {}; Object.keys(SHARED).forEach(function (k) { o[k] = { u: S.shared.u[k] || 0, v: SHARED[k].get() }; }); return o; }
+  function sharedIn(conf) {
+    var n = 0;
+    Object.keys(conf || {}).forEach(function (k) {
+      var it = conf[k];
+      if (!SHARED[k] || !it || typeof it !== 'object') return;
+      if ((+it.u || 0) > (S.shared.u[k] || 0)) { SHARED[k].set(it.v); S.shared.u[k] = +it.u; S.shared.sig[k] = sharedSig(k); n++; }
+    });
+    return n;
   }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
   function live(a) { return a.filter(function (x) { return !x.x; }); }
@@ -317,7 +365,7 @@
   function syncReminder() {
     if (!A) return;
     try {
-      if (!S.settings.rem.on) { A.cancelReminder(); return; }
+      if (!S.settings.rem.on || S.settings.mute.feed) { A.cancelReminder(); return; }
       var at = nextFeedAt();
       if (at > Date.now() + 15000) {
         var lb = lastOf(['breast']);
@@ -350,7 +398,14 @@
         body: 'Pale, white or gray poop, or blood in the diaper, is worth a call to your pediatrician.' });
     }
     live(S.todos).forEach(function (t) {
-      if (t.done || !t.due) return;
+      if (t.done) return;
+      if (t.rem && t.rem <= now) {
+        var rk = 'todorem:' + t.id + ':' + t.rem, late = t.due && fromInput(t.due) + DAY - 1 < now;
+        if (!dis[rk]) out.push({ level: late ? 'red' : 'amber', icon: 'bell', open: 'todo:' + t.id, key: rk, title: t.text,
+          body: (late ? 'Overdue since ' + fmtShortDate(fromInput(t.due)) : t.due ? 'Due ' + fmtShortDate(fromInput(t.due)) : 'Reminder') + ' · tap to edit or tick it off' });
+        return;
+      }
+      if (!t.due) return;
       var due = fromInput(t.due) + DAY - 1;
       var left = dayDiff(due, now);
       var lvl = left < 0 ? 'red' : left <= 5 ? 'amber' : 'blue', key = 'todo:' + t.id + ':' + lvl;
@@ -366,6 +421,19 @@
       out.unshift({ level: 'blue', icon: 'download', key: 'install:ios', title: 'Install on your iPhone',
         body: 'Tap the Share button, then “Add to Home Screen”, and open Baby Log from its icon. What you log here in Safari is kept separately from the Home Screen app.' });
     }
+    if (syncOn() && S.sync.sv && S.sync.sv < SCRIPT_V && !dis['script:' + SCRIPT_V]) {
+      out.push({ level: 'blue', icon: 'cloud', key: 'script:' + SCRIPT_V, open: 'scriptUpdate', title: 'Update your Google Sheets script',
+        body: 'Your Sheet runs sync script ' + S.sync.sv + '. Version ' + SCRIPT_V + ' also shares reminders, the pumping plan and running timers. About 2 minutes on a computer: tap for the steps.' });
+    }
+    if (syncOn() && S.sync.sv > SCRIPT_V && !dis['appold:' + S.sync.sv]) {
+      out.push({ level: 'amber', icon: 'download', key: 'appold:' + S.sync.sv, open: A ? 'getApk' : null, title: 'Update Baby Log on this phone',
+        body: 'Your Google Sheet uses a newer sync script than this app knows. ' + (A ? 'Tap to download the latest version. It installs over this one and keeps your data.' : 'Close Baby Log completely and open it again to load the latest version.') });
+    }
+    oldPhones().forEach(function (d) {
+      var k = 'oldphone:' + d.id + ':' + d.app;
+      if (!dis[k]) out.push({ level: 'blue', icon: 'download', key: k, title: (d.name || 'The other phone') + ' runs Baby Log ' + d.app,
+        body: 'This phone has ' + APP_VERSION + '. Update Baby Log there too, so both phones sync everything.' });
+    });
     var n = live(S.entries).length;
     var sheetBackup = syncOn() && now - (S.sync.lastOk || 0) < 7 * DAY;
     if (n >= 20 && !sheetBackup && now - (S.settings.lastExport || 0) > 7 * DAY && !dis['backup:' + dayStart(now)]) {
@@ -682,7 +750,7 @@
     h += todos.length ? '<div class="list">' + todos.map(function (t) {
       var due = t.due ? fromInput(t.due) : null;
       return '<div class="item ' + (t.done ? 'done' : '') + '"><button class="check ' + (t.done ? 'on' : '') + '" data-act="toggleTodo" data-id="' + t.id + '">' + (t.done ? icon('check') : '') + '</button>' +
-        '<button class="main" style="text-align:left" data-act="editTodo" data-id="' + t.id + '"><div class="ttl">' + esc(t.text) + '</div><div class="sub">' + (due ? 'Due ' + fmtDate(due) : '') + (t.note ? (due ? ' · ' : '') + esc(t.note) : '') + '</div></button></div>';
+        '<button class="main" style="text-align:left" data-act="editTodo" data-id="' + t.id + '"><div class="ttl">' + esc(t.text) + '</div><div class="sub">' + [due ? 'Due ' + fmtDate(due) : '', t.rem && !t.done ? 'Reminder ' + fmtWhen(t.rem) : '', t.note ? esc(t.note) : ''].filter(Boolean).join(' · ') + '</div></button></div>';
     }).join('') + '</div>' : '<div class="empty">No to-dos.</div>';
 
     // questions
@@ -1070,9 +1138,15 @@
   /* ================= other editors ================= */
   function openTodo(t) {
     var isNew = !t;
-    t = t || { id: uid(), text: '', due: '', note: '', done: false };
+    t = t || { id: uid(), text: '', due: '', note: '', done: false, rem: null };
     var h = sheetHead(isNew ? 'New to-do' : 'Edit to-do', 'todo') + textField('text', 'What', t.text, 'e.g. Add baby to insurance') +
-      '<div class="field"><label>Due date (optional)</label><input class="input" type="date" name="due" value="' + esc(t.due || '') + '"></div>' + noteField(t.note) + saveBtns(!isNew);
+      '<div class="field"><label>Deadline (optional)</label><input class="input" type="date" name="due" value="' + esc(t.due || '') + '"></div>' +
+      '<div class="field"><label>Remind me (optional)</label><input class="input" type="datetime-local" name="trem" value="' + (t.rem ? toInput(t.rem) : '') + '">' +
+      '<div class="timechips">' + [['On the deadline', 0], ['1 day before', 1], ['3 days before', 3], ['1 week before', 7], ['No reminder', -1]].map(function (c) {
+        return '<button class="chip" type="button" data-act="tremPick" data-d="' + c[1] + '">' + c[0] + '</button>'; }).join('') + '</div>' +
+      '<p class="hint">' + (A ? 'A notification at that time' + (S.settings.mute.todos ? ' (to-do notifications are muted on this phone)' : '') + '. Synced phones remind too.' : 'Shows on the Today screen when it’s time. For a phone alert, add it to your Calendar.') + '</p></div>' +
+      noteField(t.note) +
+      (A ? '' : '<button class="btn ghost small" style="width:100%;margin-top:2px" data-act="todoIcs">' + icon('cal') + 'Add to Calendar</button>') + saveBtns(!isNew);
     openSheet(h, { kind: 'todos', item: t, isNew: isNew });
   }
   function openQuestion(q) {
@@ -1085,12 +1159,14 @@
   }
   function openAppt(a) {
     var isNew = !a;
-    a = a || { id: uid(), title: '', ts: dayStart(addDays(Date.now(), 1)) + 10 * HOUR, where: '', notes: '', done: false };
+    a = a || { id: uid(), title: '', ts: dayStart(addDays(Date.now(), 1)) + 10 * HOUR, where: '', notes: '', done: false, rem: 1440 };
     var h = sheetHead(isNew ? 'New appointment' : 'Edit appointment', 'appt') +
       textField('title', 'What', a.title, 'e.g. 2-week checkup', ['Newborn checkup', '2-week checkup', '1-month checkup', '2-month checkup', 'Lactation consult', 'Weight check']) +
       '<div class="field"><label>When</label><input class="input" type="datetime-local" name="ts" value="' + toInput(a.ts) + '"></div>' +
       textField('where', 'Doctor / place', a.where, 'e.g. Dr. Patel, Main St office') +
       '<div class="field"><label>Notes</label><textarea class="input" name="notes" placeholder="Optional">' + esc(a.notes || '') + '</textarea></div>' +
+      seg('arem', 'Remind me', [['0', 'Off'], ['60', '1 hour before'], ['180', '3 hours before'], ['1440', '1 day before']], String(a.rem || 0)) +
+      (A ? '' : '<button class="btn ghost small" style="width:100%;margin:2px 0 6px" data-act="apptIcs">' + icon('cal') + 'Add to Calendar</button>') +
       (isNew ? '' : '<div class="setrow"><span>Done</span><button class="switch ' + (a.done ? 'on' : '') + '" data-act="switch" data-name="done"></button></div>') + saveBtns(!isNew);
     openSheet(h, { kind: 'appts', item: a, isNew: isNew });
   }
@@ -1105,10 +1181,15 @@
   }
   function saveOther() {
     var k = sheetCtx.kind, it = JSON.parse(JSON.stringify(sheetCtx.item));
-    if (k === 'todos') { it.text = fv('text'); it.due = fv('due'); it.note = fv('n'); if (!it.text) return toast('Enter the to-do'); }
+    if (k === 'todos') {
+      it.text = fv('text'); it.due = fv('due'); it.note = fv('n');
+      var tr = fv('trem'); it.rem = tr ? fromInput(tr) : null;
+      if (!it.text) return toast('Enter the to-do');
+      if (tr && isNaN(it.rem)) return toast('Pick a date and time for the reminder');
+    }
     if (k === 'questions') { it.text = fv('text'); if (!sheetCtx.isNew) it.answer = fv('answer'); if (!it.text) return toast('Enter the question'); }
     if (k === 'appts') {
-      it.title = fv('title'); it.ts = fromInput(fv('ts')); it.where = fv('where'); it.notes = fv('notes');
+      it.title = fv('title'); it.ts = fromInput(fv('ts')); it.where = fv('where'); it.notes = fv('notes'); it.rem = +segVal('arem') || 0;
       var sw = $('#sheet .switch[data-name="done"]'); if (sw) it.done = sw.classList.contains('on');
       if (isNaN(it.ts)) return toast('Pick a date and time');
       if (!it.title) it.title = 'Appointment';
@@ -1148,6 +1229,11 @@
     h += '<div class="flabel" style="margin-top:26px">Sharing &amp; schedules</div>' +
       setLink('openSync', 'cloud', 'Google Sheets sync', syncStatusText()) +
       setLink('pumpPlan', 'pump', 'Pumping schedule', S.pump.on ? S.pump.n + ' sessions a day from ' + fmtMinutes(hm(S.pump.start)) : 'Off');
+    var MU = [['feed', 'Feeding reminders'], ['pump', 'Pumping sessions'], ['meds', 'Medicine doses'], ['todos', 'To-do reminders'], ['appts', 'Appointment reminders']];
+    h += '<div class="flabel" style="margin-top:26px">Notifications on this phone</div>' +
+      (A ? '<p class="hint" style="margin:-2px 2px 8px">Reminders are shared between synced phones. Turn one off here to silence it on this phone only.</p>' +
+        MU.map(function (m) { return '<div class="setrow"><span>' + m[1] + '</span><button class="switch ' + (S.settings.mute[m[0]] ? '' : 'on') + '" data-act="muteTog" data-k="' + m[0] + '"></button></div>'; }).join('')
+        : '<p class="hint" style="margin:-2px 2px 8px">' + (IS_IOS ? 'iPhone web apps can’t send notifications. Reminders show on the Today screen, and the pumping, medicine, to-do and appointment screens can add them to your Calendar.' : 'Notifications work in the Android app. Here reminders show on the Today screen, and you can add them to your calendar.') + '</p>');
     h += '<div class="flabel" style="margin-top:26px">Backup files</div>' +
       '<div class="note-box">Without Google Sheets sync, you can still combine two phones: tap <b>Export</b> on one, send the file to the other (text, email, Drive…), then tap <b>Import &amp; merge</b> there. Entries are combined, nothing is overwritten, and deletions carry over.' +
       (st.lastExport ? '<br><br>Last export: ' + fmtWhen(st.lastExport) : '') + '</div>' +
@@ -1186,9 +1272,8 @@
   function seedTodos() {
     var dob = dobMs(); if (!dob) return;
     var due = toDateInput(addDays(dob, 30));
-    var nm = S.baby.name || 'baby';
     [
-      { text: 'Add ' + nm + ' to health insurance', note: 'Employer plans must give at least 30 days from birth (check your plan; some allow more). Coverage is retroactive to the birth date if you enroll in time.' },
+      { text: 'Add baby to health insurance', note: 'Employer plans must give at least 30 days from birth (check your plan; some allow more). Coverage is retroactive to the birth date if you enroll in time.' },
       { text: 'Decide whether to combine both parents’ health plans', note: 'The birth is a qualifying event for this too. Line up the new plan before dropping the old one.' }
     ].forEach(function (t) { upsert('todos', { id: uid(), text: t.text, due: due, note: t.note, done: false }); });
   }
@@ -1342,18 +1427,20 @@
     var opts = [];
     for (var m = 90; m <= 240; m += 15) opts.push(m);
     var h = sheetHead('Feeding reminder', 'breast') +
-      '<p class="muted" style="margin:-4px 0 14px">Get a notification when it is time for the next feed, counted from the <b>start</b> of the last feed. Your pediatrician can tell you the right interval.</p>' +
-      '<div class="setrow"><span style="font-weight:600">Remind me</span><button class="switch ' + (r.on ? 'on' : '') + '" data-act="switch" data-name="remOn"></button></div>' +
+      '<p class="muted" style="margin:-4px 0 14px">Get a notification when it is time for the next feed, counted from the <b>start</b> of the last feed. Your pediatrician can tell you the right interval.' + (syncOn() ? ' This setting is shared with your synced phones.' : '') + '</p>' +
+      '<div class="setrow"><span style="font-weight:600">Feeding reminder</span><button class="switch ' + (r.on ? 'on' : '') + '" data-act="switch" data-name="remOn"></button></div>' +
       '<div class="field"><label>Every</label><div class="chips">' + opts.map(function (m) { return '<button class="chip ' + (m === r.mins ? 'on' : '') + '" data-act="remMins" data-v="' + m + '">' + remLabel(m).trim() + '</button>'; }).join('') + '</div></div>' +
-      (A ? '' : '<p class="hint warn">' + (IS_IOS ? 'On iPhone, web apps cannot schedule notifications, so this reminder only shows on the Today screen (the Next feed card). Pumping sessions can go into your Calendar instead.' : 'Notifications work in the Android app. Here the reminder shows on the Today screen.') + '</p>') +
+      (A ? '<div class="setrow"><div><div style="font-weight:600">Notify on this phone</div><div class="muted small">Turn off to keep the reminder on the other phone only</div></div><button class="switch ' + (!S.settings.mute.feed ? 'on' : '') + '" data-act="switch" data-name="remHere"></button></div>'
+        : '<p class="hint warn">' + (IS_IOS ? 'On iPhone, web apps cannot schedule notifications, so this reminder only shows on the Today screen (the Next feed card). Pumping sessions can go into your Calendar instead.' : 'Notifications work in the Android app. Here the reminder shows on the Today screen.') + '</p>') +
       '<div class="btns"><button class="btn" data-act="saveReminder">Save</button></div>';
     openSheet(h, { kind: 'reminder', mins: r.mins });
   }
   function saveReminder() {
-    var on = $('#sheet .switch[data-name="remOn"]').classList.contains('on');
+    var on = $('#sheet .switch[data-name="remOn"]').classList.contains('on'), here = $('#sheet .switch[data-name="remHere"]');
     S.settings.rem = { on: on, mins: sheetCtx.mins };
+    if (here) S.settings.mute.feed = !here.classList.contains('on');
     closeSheet();
-    if (on && A && !A.canNotify()) { pendingNotifSave = true; A.requestNotify(); }
+    if (on && !S.settings.mute.feed && A && !A.canNotify()) { pendingNotifSave = true; A.requestNotify(); }
     commit();
     toast(on ? 'Reminder every ' + remLabel(S.settings.rem.mins).trim() : 'Reminder off');
   }
@@ -1411,6 +1498,7 @@
       var from = k === 'rx' && !S.sync.rxOk ? -1 : since;
       ch[k] = S[k].filter(function (x) { return (x.u || 0) > from; }).map(function (x) { n++; return withView(k, x); });
     });
+    Object.keys(SHARED).forEach(function (k) { if ((S.shared.u[k] || 0) > since) n++; });
     return { changes: ch, count: n };
   }
   function parseSync(r) {
@@ -1428,6 +1516,7 @@
     COLLS.forEach(function (k) { inc[k] = Array.isArray(res.data && res.data[k]) ? res.data[k] : []; });
     var r = mergeInto(S, inc), changed = r.added + r.updated;
     if (res.baby && (res.baby.u || 0) > (S.baby.u || 0)) { S.baby = Object.assign(defaults().baby, res.baby); changed++; }
+    if (res.conf) changed += sharedIn(res.conf);
     return changed;
   }
   function syncSoon() {
@@ -1441,7 +1530,8 @@
     syncing = true;
     renderTop();
     var start = Date.now(), d = dirty(), url = S.sync.url;
-    var body = JSON.stringify({ v: 1, secret: S.sync.secret, since: S.sync.since || 0, device: S.settings.device || '', changes: d.changes, baby: S.baby.u ? S.baby : null });
+    var body = JSON.stringify({ v: 1, secret: S.sync.secret, since: S.sync.since || 0, device: S.settings.device || '', did: S.settings.did, app: APP_VERSION,
+      changes: d.changes, baby: S.baby.u ? S.baby : null, conf: sharedOut() });
     var changed = 0;
     return httpPost(url, body).then(function (r) {
       var res = parseSync(r);
@@ -1454,6 +1544,8 @@
       }
       changed = applyRemote(res);
       S.sync.rxOk = !!(res.data && Array.isArray(res.data.rx));
+      S.sync.sv = +res.v || 1;
+      S.sync.devices = Array.isArray(res.devices) ? res.devices : null;
       S.sync.since = res.now;
       S.sync.pushedAt = start;
       S.sync.lastOk = Date.now();
@@ -1461,7 +1553,7 @@
       save();
       res.sent = d.count;
       res.got = changed;
-      if (changed) { syncReminder(); syncPumpAlarms(); syncRxAlarms(); }
+      if (changed) { trackShared(); save(); syncReminder(); syncPumpAlarms(); syncRxAlarms(); syncTaskAlarms(); }
       if (manual) toast(changed ? 'Synced · ' + changed + ' update' + (changed === 1 ? '' : 's') + ' from the other phone' : 'Synced · everything is up to date');
       return res;
     }).then(function (res) {
@@ -1471,43 +1563,167 @@
       return res;
     });
   }
+  function verLess(a, b) {
+    var x = String(a || '0').split('.'), y = String(b || '0').split('.');
+    for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d < 0; }
+    return false;
+  }
+  /* Other phones on the same Sheet that synced in the last 2 weeks with an older Baby Log. */
+  function oldPhones() {
+    if (!syncOn() || !S.sync.devices) return [];
+    return S.sync.devices.filter(function (d) { return d.id !== S.settings.did && d.app && verLess(d.app, APP_VERSION) && Date.now() - d.at < 14 * DAY; });
+  }
+  function scriptStatus() {
+    var v = S.sync.sv;
+    if (!v) return '';
+    if (v < SCRIPT_V) return '<div class="note-box warnbox"><b>Update your Sheet’s script</b><br>Your Sheet runs sync script ' + v + '. This app needs version ' + SCRIPT_V +
+      ' to share reminders, the pumping plan and running timers. Everything else keeps syncing meanwhile.' +
+      '<div><button class="btn small" style="margin-top:10px;width:100%" data-act="scriptUpdate">' + icon('copy') + 'Update the script (2 minutes)</button></div></div>';
+    if (v > SCRIPT_V) return '<div class="note-box warnbox"><b>Update Baby Log on this phone</b><br>Your Sheet uses sync script ' + v + ', newer than this app knows. ' +
+      (A ? '<a class="linkbtn" href="' + APK_URL + '">Download the latest Baby Log</a>. It installs over this one and keeps your data.' : 'Close Baby Log completely and open it again to load the latest version.') + '</div>';
+    return '<p class="hint" style="margin:8px 2px 0">' + icon('check') + ' Sync script ' + v + ' · up to date</p>';
+  }
+  function devicesList() {
+    var ds = (S.sync.devices || []).slice().sort(function (a, b) { return b.at - a.at; });
+    if (!ds.length) return '';
+    return '<div class="flabel" style="margin-top:18px">Phones on this Sheet</div><div class="list devlist">' + ds.map(function (d) {
+      var me = d.id === S.settings.did, old = d.app && verLess(d.app, APP_VERSION);
+      return '<div class="item"><div class="main"><div class="ttl">' + esc(d.name || (me ? 'This phone' : 'Unnamed phone')) + (me ? ' <span class="muted small">(this phone)</span>' : '') + '</div>' +
+        '<div class="sub">Baby Log ' + esc(d.app || '?') + (old ? ' · <b class="warn">update it</b>' : '') + ' · synced ' + (me ? 'just now' : ago(d.at)) + '</div></div></div>';
+    }).join('') + '</div>' + (!S.settings.device ? '<p class="hint">Give this phone a name in Settings so you can tell the phones apart.</p>' : '');
+  }
   function openSync(first) {
     var on = syncOn();
     var h = sheetHead('Google Sheets sync', 'sync');
     if (!on) {
       h += '<p class="muted" style="margin:-4px 0 14px">Share one log between both parents’ phones, through a Google Sheet that you own. Setting it up takes about 10 minutes on a computer, once.</p>' +
+        '<button class="btn" style="width:100%" data-act="syncSetup">' + icon('copy') + 'Set up a new Google Sheet</button>' +
+        '<p class="hint" style="margin:6px 2px 0">Step-by-step guide, with the script ready to copy.</p>' +
+        '<div class="flabel" style="margin-top:22px">Already set up?</div>' +
         '<div class="field"><label>Paste the link from Google, or the code from the other phone</label><textarea class="input" name="syncUrl" style="height:84px" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" spellcheck="false"></textarea></div>' +
         '<button class="linkbtn small" style="margin:-4px 2px 12px" data-act="syncOwnPass">I typed my own passphrase into the script</button>' +
         '<div class="field" id="ownPass" hidden><label>Your passphrase</label><input class="input" type="text" name="syncSecret" autocapitalize="off" autocomplete="off" spellcheck="false"></div>' +
         '<div class="hint warn" id="syncErr" hidden></div>' +
-        '<div class="btns"><button class="btn ghost" data-act="syncHelp">Show me how</button><button class="btn" data-act="syncConnect">Connect</button></div>';
+        '<div class="btns"><button class="btn" data-act="syncConnect">Connect</button></div>';
     } else {
       var host = S.sync.url.replace(/^https:\/\//, '').slice(0, 34) + '…';
       h += '<div class="note-box"><b>' + esc(syncStatusText()) + '</b><br>' + esc(host) +
-        '<br><br>Changes sync automatically when the app opens, a few seconds after you log something, and every 2 minutes while it is open.' +
-        (!S.sync.rxOk && S.sync.lastOk ? '<br><br><b>Medicine schedules aren’t syncing yet.</b> Paste the new Code.gs into your Sheet’s Apps Script, then Deploy → Manage deployments → edit → New version.' : '') + '</div>' +
+        '<br><br>Changes sync automatically when the app opens, a few seconds after you log something, and every 2 minutes while it is open. ' +
+        'Shared: the log, health lists, medicines, baby details, units, reminders, the pumping plan and running timers.</div>' +
+        scriptStatus() +
         '<div class="btns"><button class="btn ghost" data-act="syncNowBtn">' + icon('refresh') + 'Sync now</button><button class="btn ghost" data-act="syncShare">' + icon('share') + 'Share connection</button></div>' +
         '<p class="hint">To add the other parent’s phone: tap Share connection, send the code to them, and they paste it into Baby Log. Send it only to your partner.</p>' +
+        devicesList() +
+        '<div class="btns" style="margin-top:18px"><button class="btn ghost" data-act="scriptUpdate">' + icon('copy') + 'Get the sync script</button></div>' +
         '<div class="btns"><button class="btn danger" style="flex:1" data-act="syncDisconnect">Disconnect this phone</button></div>';
     }
     openSheet(h, { kind: 'sync', first: !!first });
   }
-  function openSyncHelp(first) {
-    var steps = [
-      'On a computer, open github.com/zafinar/babylog and scroll to “Share Baby Log between two phones”. The sync script is there, ready to copy.',
-      'Make a new Google Sheet: type sheets.new in the address bar.',
-      'In the Sheet, click Extensions → Apps Script. Delete what’s there, paste the Baby Log script, and click Save.',
-      'Click Deploy → New deployment. Click the gear → Web app. Set “Who has access” to Anyone. Click Deploy.',
-      'Google asks for permission. Click through it: Advanced → Go to … → Allow. (It warns because the script is yours, not a store app.)',
-      'Copy the Web app link Google shows you. Send it to your phone, paste it here, tap Connect.',
-      'For the other parent: tap Share connection on this phone and send them the code.'
+
+  /* ----- the sync script, ready to copy with the options filled in ----- */
+  var scriptOpts = null, setupPass = '';
+  function guessTz() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } }
+  function loadSyncScript() {
+    if (window.BABYLOG_SYNC_SCRIPT) return Promise.resolve(window.BABYLOG_SYNC_SCRIPT);
+    return new Promise(function (res, rej) {
+      var el = document.createElement('script');
+      el.src = 'sync-script.js';
+      el.onload = function () { if (window.BABYLOG_SYNC_SCRIPT) res(window.BABYLOG_SYNC_SCRIPT); else rej(new Error('empty')); };
+      el.onerror = function () { el.remove(); rej(new Error('load')); };
+      document.head.appendChild(el);
+    });
+  }
+  /* Fills in the options at the top of the script. Values are written as JSON strings, which are valid in Apps Script. */
+  function fillScript(src, o) {
+    function set(name, val) { src = src.replace(new RegExp('^(const ' + name + ' = )\'[^\'\\n]*\'', 'm'), function (m, a) { return a + JSON.stringify(String(val)); }); }
+    set('TIME_ZONE', o.tz || '');
+    if (o.title !== undefined) set('SHEET_TITLE', o.title || 'Baby Log');
+    if (o.pass) set('SECRET', o.pass);
+    return src;
+  }
+  function readScriptForm() {
+    var o = scriptOpts || {};
+    if ($('#sheet [name="gsTz"]')) o.tz = fv('gsTz');
+    if ($('#sheet [name="gsTitle"]')) o.title = fv('gsTitle');
+    if ($('#sheet [name="gsPass"]')) o.pass = fv('gsPass');
+    scriptOpts = o;
+    return o;
+  }
+  /* Resolves true when the text is on the clipboard. */
+  function copyText(text) {
+    try { if (A && A.copyText) { A.copyText(text); return Promise.resolve(true); } } catch (e) { }
+    function legacy() {
+      var ok = false, ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext !== false) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return legacy(); });
+    }
+    return Promise.resolve(legacy());
+  }
+  function scriptSteps(mode) {
+    if (mode === 'update') return [
+      'On a computer, open your Baby Log Google Sheet and click <b>Extensions → Apps Script</b>.',
+      'Click in the code, press <b>Ctrl+A</b> (Mac: <b>Cmd+A</b>), and paste the new script over it with <b>Ctrl+V</b> (<b>Cmd+V</b>). Click the <b>Save</b> icon.',
+      'Click <b>Deploy → Manage deployments</b>, then the <b>pencil</b> icon. Under <b>Version</b>, choose <b>New version</b>, then click <b>Deploy</b>.',
+      'Come back here and tap <b>Check again</b>. The link and passphrase stay the same, so both phones keep working.'
     ];
-    var h = sheetHead('Set up sync, step by step', 'sync') +
-      '<p class="muted" style="margin:-4px 0 12px">You need a computer, a Google account and about 10 minutes. You only do this once.</p>' +
-      '<ol class="steps">' + steps.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ol>' +
-      '<a class="btn ghost" style="width:100%;text-decoration:none;margin-top:4px" href="' + GUIDE_URL + '" target="_blank" rel="noopener">' + icon('share') + 'Open the full guide (with the script)</a>' +
-      '<div class="btns"><button class="btn" data-act="syncBack">Back</button></div>';
-    openSheet(h, { kind: 'syncHelp', first: !!first });
+    return [
+      'On a computer, type <b>sheets.new</b> in the address bar. A blank Google Sheet opens.',
+      'Click <b>Extensions → Apps Script</b>. Click in the code, press <b>Ctrl+A</b> (Mac: <b>Cmd+A</b>), then <b>Delete</b>.',
+      'Paste the script with <b>Ctrl+V</b> (Mac: <b>Cmd+V</b>) and click the <b>Save</b> icon.',
+      'Click <b>Deploy → New deployment</b>. Click the gear and choose <b>Web app</b>. Set <b>Who has access</b> to <b>Anyone</b> (exactly that). Click <b>Deploy</b>.',
+      'Click <b>Authorize access</b> and pick your account. On “Google hasn’t verified this app”, click <b>Advanced</b>, then <b>Go to … (unsafe)</b> (your project’s name), then <b>Allow</b>. It warns because the script is yours, not from an app store.',
+      'Copy the <b>Web app URL</b> (it ends in <b>/exec</b>) and send it to your phone.',
+      'In Baby Log on your phone: <b>Settings → Google Sheets sync</b>, paste the link under “Already set up?”, tap <b>Connect</b>.',
+      'For the other parent: tap <b>Share connection</b> and send them the code. They paste it into Baby Log the same way.'
+    ];
+  }
+  function openSyncSetup(mode) {
+    var upd = mode === 'update';
+    if (!scriptOpts) scriptOpts = { tz: guessTz(), title: 'Baby Log', pass: '' };
+    var o = scriptOpts, onPhone = !isWide();
+    loadSyncScript().catch(function () { });
+    var h = sheetHead(upd ? 'Update the sync script' : 'Set up a new Google Sheet', 'sync');
+    if (upd) {
+      h += '<p class="muted" style="margin:-4px 0 12px">' + (S.sync.sv && S.sync.sv < SCRIPT_V ? 'Your Sheet runs sync script ' + S.sync.sv + '. This app needs version ' + SCRIPT_V + '.'
+        : S.sync.sv ? 'Your Sheet runs sync script ' + S.sync.sv + ', the latest. You only need this if you’re fixing or redoing the setup.' : 'The latest sync script (version ' + SCRIPT_V + ').') + ' Takes about 2 minutes on a computer.</p>';
+    } else {
+      h += '<p class="muted" style="margin:-4px 0 12px">You need a computer, a Google account and about 10 minutes. You only do this once.' +
+        (onPhone ? ' On a phone right now? Tap <b>Send to computer</b> to email yourself the script and these steps.' : '') + '</p>';
+    }
+    h += '<div class="flabel">1. Get the script</div>' +
+      (upd ? '' : textField('gsTitle', 'Name for the spreadsheet', o.title, 'Baby Log')) +
+      textField('gsTz', 'Time zone for dates in the Sheet', o.tz, 'e.g. America/New_York') +
+      (upd ? '' : '<details class="more"><summary>Choose the passphrase yourself (optional)</summary>' +
+        '<p class="hint" style="margin:6px 2px 8px">Leave this blank: the first phone that connects locks the Sheet with a random passphrase, and the other phone gets it inside the share code. If you fill it in, you’ll need to type it on each phone.</p>' +
+        '<input class="input" type="text" name="gsPass" value="' + esc(o.pass || '') + '" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="At least 8 characters"></details>') +
+      '<div class="btns" style="margin-top:6px"><button class="btn" data-act="scriptCopy">' + icon('copy') + 'Copy script</button>' + (onPhone ? '<button class="btn ghost" data-act="scriptSend">' + icon('share') + 'Send to computer</button>' : '') + '</div>' +
+      '<div class="flabel" style="margin-top:20px">2. ' + (upd ? 'Paste it over the old one' : 'Follow these steps') + '</div>' +
+      '<ol class="steps">' + scriptSteps(mode).map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ol>';
+    if (upd) {
+      h += '<div class="btns"><button class="btn" data-act="scriptCheck">' + icon('refresh') + 'Check again</button></div>';
+    } else {
+      h += '<div class="note-box"><b>If something goes wrong</b><br>' +
+        '“Got a web page instead of data”: “Who has access” isn’t set to Anyone. In Apps Script: Deploy → Manage deployments → pencil → Anyone → Deploy.<br><br>' +
+        '“Already linked to another phone”: you’re the second phone. Paste the code from Share connection on the first phone instead of the link.</div>';
+    }
+    h += '<a class="btn ghost" style="width:100%;text-decoration:none;margin-top:10px" href="' + GUIDE_URL + '" target="_blank" rel="noopener">' + icon('help') + 'Open the full guide online</a>' +
+      '<div class="btns"><button class="btn ghost" data-act="syncBack">Back</button></div>';
+    openSheet(h, { kind: 'syncSetup', mode: mode, first: sheetCtx && sheetCtx.first });
+  }
+  function scriptText(o) {
+    var src = window.BABYLOG_SYNC_SCRIPT;
+    return src ? fillScript(src, o) : '';
+  }
+  function scriptEmail(mode, script) {
+    var steps = scriptSteps(mode).map(function (t, i) { return (i + 1) + '. ' + t.replace(/<[^>]+>/g, ''); });
+    return (mode === 'update' ? 'Update the Baby Log sync script' : 'Set up Baby Log sync') + '\n\n' + steps.join('\n') +
+      '\n\nFull guide: ' + GUIDE_URL + '\n\n----- Copy everything below this line -----\n\n' + script;
   }
   function syncConnect(btn) {
     var raw = fv('syncUrl'), sec = fv('syncSecret');
@@ -1516,7 +1732,7 @@
     var url = m[0];
     var hashAt = url.indexOf('#');
     if (hashAt > 0) { if (!sec) { try { sec = decodeURIComponent(url.slice(hashAt + 1)); } catch (e) { sec = url.slice(hashAt + 1); } } url = url.slice(0, hashAt); }
-    if (!sec) sec = genPassphrase();
+    if (!sec) sec = setupPass || genPassphrase();
     var first = sheetCtx && sheetCtx.first;
     S.sync = { url: url, secret: sec, since: 0, pushedAt: 0, lastOk: 0, lastErr: '' };
     btn.textContent = 'Connecting…';
@@ -1622,7 +1838,7 @@
   function syncPumpAlarms() {
     var want = [];
     var P = S.pump;
-    if (P.on && P.notify) {
+    if (P.on && !S.settings.mute.pump) {
       var now = Date.now(), ps = pumpStatus(now);
       ps.slots.forEach(function (sl, i) {
         var at = (!sl.done && sl.at > now + 30000) ? sl.at : ps.nextSlots[i].at;
@@ -1658,7 +1874,7 @@
       seg('pmode', 'Spread sessions', [['day24', 'Around the clock'], ['window', 'Between set times']], P.mode) +
       '<div class="field" id="pEndField"' + (P.mode === 'window' ? '' : ' hidden') + '><label>Last session at</label><input class="input" type="time" name="pend" value="' + esc(P.end) + '"></div>' +
       '<div id="pPreview"></div>' +
-      (A ? '<div class="setrow"><div><div style="font-weight:600">Remind me</div><div class="muted small">A notification at each session time</div></div><button class="switch ' + (P.notify ? 'on' : '') + '" data-act="switch" data-name="pumpNotify"></button></div>'
+      (A ? '<div class="setrow"><div><div style="font-weight:600">Notify on this phone</div><div class="muted small">At each session time. The schedule itself is shared with synced phones.</div></div><button class="switch ' + (!S.settings.mute.pump ? 'on' : '') + '" data-act="switch" data-name="pumpNotify"></button></div>'
         : '<div class="note-box" style="margin-top:6px"><b>Reminders on ' + (IS_IOS ? 'iPhone' : 'this device') + '</b><br>Add the sessions to your Calendar as daily repeating events with an alert. If you change the schedule later, delete the old “Pump” events first.' +
           '<div><button class="btn ghost small" style="margin-top:10px;width:100%" data-act="pumpIcs">' + icon('cal') + 'Add sessions to Calendar</button></div></div>') +
       '<div class="btns"><button class="btn" data-act="savePump">Save schedule</button></div>';
@@ -1673,7 +1889,7 @@
       start: fv('pstart') || '06:00',
       mode: segVal('pmode') || 'day24',
       end: fv('pend') || '22:00',
-      notify: A ? !!(nt && nt.classList.contains('on')) : false
+      notifyHere: !!(nt && nt.classList.contains('on'))
     };
   }
   function renderPumpPreview() {
@@ -1693,11 +1909,13 @@
   function savePump() {
     var f = readPumpForm();
     if (f.mode === 'window' && hm(f.end) === hm(f.start)) { toast('Pick a last-session time different from the first'); return; }
+    if (A) S.settings.mute.pump = !f.notifyHere;
+    delete f.notifyHere;
     S.pump = Object.assign(S.pump, f, { _seen: true });
     closeSheet();
     lastPumpSig = null;
-    if (f.on && f.notify && A && !A.canNotify()) { pendingNotifSave = true; A.requestNotify(); }
-    commit({ reminder: false, sync: false });
+    if (f.on && !S.settings.mute.pump && A && !A.canNotify()) { pendingNotifSave = true; A.requestNotify(); }
+    commit({ reminder: false });
     toast(f.on ? 'Schedule saved · ' + f.n + ' sessions a day' : 'Pumping schedule off');
   }
   function pumpIcs(P) {
@@ -1883,6 +2101,7 @@
         want.push(['rx' + (n++), at, rxLabel(rx), fmtMinutes(hm(t)) + ' dose. Open Baby Log and tick it off in a check-in.', until]);
       });
     });
+    if (S.settings.mute.meds) want = [];
     var sig = JSON.stringify(want);
     if (sig === lastRxSig) return;
     lastRxSig = sig;
@@ -1894,6 +2113,45 @@
         else A.scheduleAlarm(w[0], w[1], 'Medicine due: ' + w[2], w[3], DAY);
       });
     } catch (e) { /* ignore */ }
+  }
+
+  /* ================= to-do and appointment reminders ================= */
+  var lastTaskSig = null;
+  function taskPlan() {
+    var want = [], now = Date.now(), mu = S.settings.mute;
+    if (!mu.todos) live(S.todos).forEach(function (t) {
+      if (!t.done && t.rem && t.rem > now + 15000) want.push(['todo:' + t.id, t.rem, 'To-do: ' + t.text, t.due ? 'Deadline ' + fmtDate(fromInput(t.due)) + '. Open Baby Log to tick it off.' : 'Open Baby Log to tick it off.']);
+    });
+    if (!mu.appts) live(S.appts).forEach(function (a) {
+      var m = +a.rem || 0, at = a.ts - m * MIN;
+      if (!a.done && m > 0 && at > now + 15000) want.push(['appt:' + a.id, at, 'Coming up: ' + (a.title || 'Appointment'), fmtWhen(a.ts) + (a.where ? ' · ' + a.where : '')]);
+    });
+    return want;
+  }
+  function syncTaskAlarms() {
+    var want = taskPlan(), sig = JSON.stringify(want);
+    if (sig === lastTaskSig) return;
+    lastTaskSig = sig;
+    if (!A || !A.scheduleAlarm) return;
+    try {
+      A.cancelAlarms('todo:');
+      A.cancelAlarms('appt:');
+      want.forEach(function (w) { A.scheduleAlarm(w[0], w[1], w[2], w[3], 0); });
+    } catch (e) { /* ignore */ }
+  }
+  /* One calendar event with an alert, for iPhone and computers (they can't get Baby Log notifications). */
+  function icsOne(o) {
+    var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    function local(ms) { var d = new Date(ms); return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + '00'; }
+    function txt(v) { return String(v || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1'); }
+    var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Baby Log//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      'BEGIN:VEVENT', 'UID:babylog-' + o.id + '-' + stamp + '@babylog', 'DTSTAMP:' + stamp, 'DTSTART:' + local(o.start), 'DURATION:PT' + (o.mins || 15) + 'M',
+      'SUMMARY:' + txt(o.title)];
+    if (o.where) L.push('LOCATION:' + txt(o.where));
+    if (o.desc) L.push('DESCRIPTION:' + txt(o.desc));
+    if (o.alarm != null) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + txt(o.title), 'TRIGGER:-PT' + o.alarm + 'M', 'END:VALARM');
+    L.push('END:VEVENT', 'END:VCALENDAR');
+    return L.join('\r\n') + '\r\n';
   }
 
   /* ================= check-in: log a whole care round at once ================= */
@@ -2217,7 +2475,33 @@
     },
     openSync: function () { closeSheet(); setTimeout(function () { openSync(false); }, 200); },
     openSyncFirst: function () { closeSheet(); setTimeout(function () { openSync(true); }, 200); },
-    syncHelp: function () { openSyncHelp(sheetCtx && sheetCtx.first); },
+    syncHelp: function () { openSyncSetup('new'); },
+    syncSetup: function () { openSyncSetup('new'); },
+    scriptUpdate: function () { closeSheet(); setTimeout(function () { openSyncSetup('update'); }, 200); },
+    scriptCopy: function () {
+      var o = readScriptForm();
+      if (o.pass && o.pass.length < 8) { toast('Use at least 8 characters, or leave the passphrase blank'); return; }
+      var txt = scriptText(o);
+      if (!txt) { toast('One moment, loading the script…'); loadSyncScript().then(function () { toast('Ready. Tap Copy script again'); }, function () { toast('Could not load the script. Check your connection'); }); return; }
+      if (o.pass) setupPass = o.pass;
+      copyText(txt).then(function (ok) { toast(ok ? 'Script copied. Paste it into Apps Script' : 'Could not copy. Try Send to computer'); });
+    },
+    scriptSend: function () {
+      var o = readScriptForm(), mode = sheetCtx && sheetCtx.mode;
+      if (o.pass && o.pass.length < 8) { toast('Use at least 8 characters, or leave the passphrase blank'); return; }
+      var txt = scriptText(o);
+      if (!txt) { toast('One moment, loading the script…'); loadSyncScript().then(function () { toast('Ready. Tap Send to computer again'); }, function () { toast('Could not load the script. Check your connection'); }); return; }
+      if (o.pass) setupPass = o.pass;
+      shareText(scriptEmail(mode, txt), mode === 'update' ? 'Baby Log: update the sync script' : 'Baby Log: set up sync');
+    },
+    scriptCheck: function (b) {
+      b.disabled = true;
+      syncNow(true).then(function () {
+        if (!sheetCtx || sheetCtx.kind !== 'syncSetup') return;
+        if (S.sync.sv >= SCRIPT_V) { closeSheet(); render(); toast('Script ' + S.sync.sv + ' is in place. Everything syncs now'); }
+        else { b.disabled = false; toast(S.sync.lastErr ? 'Sync problem: ' + S.sync.lastErr : 'Still script ' + S.sync.sv + '. Did you choose “New version” when deploying?'); }
+      });
+    },
     syncOwnPass: function (b) { $('#ownPass').hidden = false; b.remove(); },
     syncBack: function () { openSync(sheetCtx && sheetCtx.first); },
     syncConnect: function (b) { syncConnect(b); },
@@ -2239,11 +2523,43 @@
     openRef: function (b) {
       var r = b.getAttribute('data-ref');
       if (r === 'backup') { exportData(); return; }
+      if (r === 'scriptUpdate') { openSyncSetup('update'); return; }
+      if (r === 'getApk') { location.href = APK_URL; return; }
       var p = r.split(':');
       if (p[0] === 'todo') openTodo(JSON.parse(JSON.stringify(findIn('todos', p[1]))));
       if (p[0] === 'appt') openAppt(JSON.parse(JSON.stringify(findIn('appts', p[1]))));
     },
     reminder: function () { openReminder(); },
+    muteTog: function (b) {
+      var k = b.getAttribute('data-k'), on = !b.classList.contains('on');
+      b.classList.toggle('on', on);
+      S.settings.mute[k] = !on;
+      if (k === 'feed') syncReminder();
+      lastPumpSig = null; lastRxSig = null; lastTaskSig = null;
+      commit();
+      if (on && A && !A.canNotify()) { pendingNotifSave = true; A.requestNotify(); }
+      toast(on ? 'On for this phone' : 'Muted on this phone');
+    },
+    tremPick: function (b) {
+      var d = +b.getAttribute('data-d'), inp = $('#sheet [name="trem"]');
+      if (d < 0) { inp.value = ''; return; }
+      var due = fv('due');
+      if (!due) { toast('Pick a deadline first, or choose a date and time'); return; }
+      inp.value = toInput(addDays(fromInput(due), -d) + 9 * HOUR);
+    },
+    todoIcs: function () {
+      var tr = fv('trem'), due = fv('due'), at = tr ? fromInput(tr) : due ? fromInput(due) + 9 * HOUR : NaN;
+      if (isNaN(at)) { toast('Set a reminder or a deadline first'); return; }
+      saveFileWeb(icsOne({ id: sheetCtx.item.id, start: at, title: fv('text') || 'Baby Log to-do', desc: fv('n'), alarm: 0 }), 'todo.ics', 'text/calendar', false);
+      toast(IS_IOS ? 'Open the downloaded file and tap “Add”' : 'Calendar file saved');
+    },
+    apptIcs: function () {
+      var at = fromInput(fv('ts'));
+      if (isNaN(at)) { toast('Pick a date and time'); return; }
+      var m = +segVal('arem') || 0;
+      saveFileWeb(icsOne({ id: sheetCtx.item.id, start: at, mins: 30, title: fv('title') || 'Appointment', where: fv('where'), desc: fv('notes'), alarm: m || null }), 'appointment.ics', 'text/calendar', false);
+      toast(IS_IOS ? 'Open the downloaded file and tap “Add”' : 'Calendar file saved');
+    },
     remMins: function (b) { $$('#sheet [data-act="remMins"]').forEach(function (x) { x.classList.toggle('on', x === b); }); sheetCtx.mins = +b.getAttribute('data-v'); },
     saveReminder: function () { saveReminder(); },
     saveSettings: function (b) { saveSettings(!!b.getAttribute('data-first')); },
@@ -2361,6 +2677,7 @@
   syncReminder();
   syncPumpAlarms();
   syncRxAlarms();
+  syncTaskAlarms();
   syncNow(false);
   setInterval(function () { if (document.visibilityState !== 'hidden') syncNow(false); }, 120000);
   setInterval(tick, 1000);
@@ -2369,5 +2686,5 @@
 
   // exposed for testing in a browser
   window.__babylog = { state: function () { return S; }, load: load, render: render, merge: mergeInto, normalize: normalize, summary: buildSummary, save: save,
-    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
+    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, taskAlarms: function () { return taskPlan(); }, shared: function () { return sharedOut(); }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
 })();

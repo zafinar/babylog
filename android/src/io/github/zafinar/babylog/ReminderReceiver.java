@@ -1,4 +1,4 @@
-package com.llaveshi.babylog;
+package io.github.zafinar.babylog;
 
 import android.app.AlarmManager;
 import android.app.Notification;
@@ -20,7 +20,7 @@ import java.util.Set;
  */
 public class ReminderReceiver extends BroadcastReceiver {
     static final String PREFS = "alarms";
-    static final String ACTION = "com.llaveshi.babylog.ALARM";
+    static final String ACTION = "io.github.zafinar.babylog.ALARM";
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, 0);
@@ -70,6 +70,8 @@ public class ReminderReceiver extends BroadcastReceiver {
     static int notifId(String key) {
         if (key.startsWith("pump")) return 2;
         if (key.startsWith("rx")) return 3;
+        // To-dos and appointments: one notification each, so several can show at once
+        if (key.startsWith("todo:") || key.startsWith("appt:")) return 100 + (key.hashCode() & 0xffff);
         return 1;
     }
 
@@ -146,8 +148,9 @@ public class ReminderReceiver extends BroadcastReceiver {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         boolean pump = key.startsWith("pump");
         boolean med = key.startsWith("rx");
-        String channel = med ? "meds" : pump ? "pump" : "feeds";
-        String channelName = med ? "Medicine reminders" : pump ? "Pumping reminders" : "Feeding reminders";
+        boolean task = key.startsWith("todo:") || key.startsWith("appt:");
+        String channel = task ? "tasks" : med ? "meds" : pump ? "pump" : "feeds";
+        String channelName = task ? "To-do and appointment reminders" : med ? "Medicine reminders" : pump ? "Pumping reminders" : "Feeding reminders";
         Notification.Builder b = null;
         if (Build.VERSION.SDK_INT >= 26) {
             try {
@@ -176,7 +179,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                 .setAutoCancel(true)
                 .setContentIntent(contentIntent)
                 .setCategory(Notification.CATEGORY_REMINDER)
-                .setColor(med ? 0xFF3BA55C : pump ? 0xFF25A89B : 0xFF5B5BD6);
+                .setColor(task ? 0xFFE08A1E : med ? 0xFF3BA55C : pump ? 0xFF25A89B : 0xFF5B5BD6);
         nm.notify(notifId(key), b.build());
     }
 }

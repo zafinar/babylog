@@ -32,7 +32,7 @@ fi
 
 rm -rf build && mkdir -p build/gen build/classes build/dex build/assets dist
 mkdir -p build/assets/www
-cp ../index.html ../style.css ../app.js ../sw.js ../manifest.webmanifest build/assets/www/
+cp ../index.html ../style.css ../app.js ../sync-script.js ../sw.js ../manifest.webmanifest build/assets/www/
 cp -r ../icons build/assets/www/
 
 aapt package -f -m -J build/gen -M AndroidManifest.xml -S res -I "$ANDROID_JAR"

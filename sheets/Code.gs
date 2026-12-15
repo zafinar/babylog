@@ -1,7 +1,9 @@
 /**
- * Baby Log sync for Google Sheets (script version 3)
+ * Baby Log sync for Google Sheets (script version 4)
  *
  * Step-by-step guide: https://github.com/zafinar/babylog#share-baby-log-between-two-phones
+ * Easiest: in Baby Log, open Settings > Google Sheets sync > Set up a new Google Sheet. It copies this
+ * script for you with the options below filled in.
  *
  * Short version:
  *  1. In a new Google Sheet: Extensions > Apps Script. Delete what is there, paste this whole file, click Save.
@@ -14,13 +16,19 @@
  * random passphrase that only your phones know. To start over (for example, if both phones were reset),
  * pick forgetPassphrase in the menu next to "Debug" above, click Run, then connect again.
  *
- * Optional: to choose the passphrase yourself, replace 'CHANGE ME' below with it.
- *
- * After changing this script: Deploy > Manage deployments > pencil icon > Version: New version > Deploy.
- * The URL stays the same. The app is the main copy: edits typed into the tabs are not sent back to the
+ * Updating to a newer version of this script: paste it over the old one, click Save, then
+ * Deploy > Manage deployments > pencil icon > Version: New version > Deploy. The URL stays the same and
+ * your phones keep working. The app is the main copy: edits typed into the tabs are not sent back to the
  * phones. Don't rename, delete or reorder the columns.
  */
-const SECRET = 'CHANGE ME';
+
+// ----- Options (all optional) -----
+const SECRET = 'CHANGE ME';       // Leave as is: the first phone that connects sets the passphrase.
+const TIME_ZONE = '';             // Time zone for dates in the tabs, like 'America/New_York'. Blank: your Google account's.
+const SHEET_TITLE = 'Baby Log';   // Renames the spreadsheet if it is still called "Untitled spreadsheet".
+// ----- End of options -----
+
+const SCRIPT_VERSION = 4;
 
 const TABS = {
   entries:   { name: 'Log',          view: ['When', 'Type', 'Details', 'Note', 'Logged by'] },
@@ -33,7 +41,7 @@ const TABS = {
 const META = ['id', 'updated', 'server_time', 'deleted', 'json'];
 
 function doGet() {
-  return out_({ ok: true, app: 'babylog-sync', v: 3 });
+  return out_({ ok: true, app: 'babylog-sync', v: SCRIPT_VERSION });
 }
 
 function doPost(e) {
@@ -69,12 +77,44 @@ function doPost(e) {
     if (now <= lastNow) now = lastNow + 1;
     props.setProperty('lastNow', String(now));
 
+    setup_(ss, props);
+    const all = props.getProperties();
+
     // Baby profile: newest edit wins.
-    let baby = JSON.parse(props.getProperty('baby') || 'null');
+    let baby = JSON.parse(all.baby || 'null');
     if (req.baby && (req.baby.u || 0) > ((baby && baby.u) || 0)) {
       baby = req.baby;
       props.setProperty('baby', JSON.stringify(baby));
     }
+
+    // Shared settings (feeding reminder, pumping plan, units, running timers): newest edit wins, per setting.
+    const conf = {};
+    Object.keys(all).forEach(function (p) {
+      if (p.indexOf('conf.') === 0) { try { conf[p.slice(5)] = JSON.parse(all[p]); } catch (err) { /* skip */ } }
+    });
+    const inConf = req.conf && typeof req.conf === 'object' ? req.conf : {};
+    Object.keys(inConf).forEach(function (k) {
+      const it = inConf[k];
+      if (!/^[a-zA-Z0-9_]{1,40}$/.test(k) || !it || typeof it !== 'object') return;
+      if ((Number(it.u) || 0) > ((conf[k] && Number(conf[k].u)) || 0)) {
+        conf[k] = it;
+        props.setProperty('conf.' + k, JSON.stringify(it));
+      }
+    });
+
+    // Which phones use this Sheet, and their app versions (shown in Baby Log's sync screen).
+    if (req.did && /^[a-z0-9]{6,40}$/.test(String(req.did))) {
+      props.setProperty('dev.' + req.did, JSON.stringify({ name: String(req.device || '').slice(0, 60), app: String(req.app || '').slice(0, 12), at: now }));
+      all['dev.' + req.did] = props.getProperty('dev.' + req.did);
+    }
+    const devices = [];
+    Object.keys(all).forEach(function (p) {
+      if (p.indexOf('dev.') !== 0) return;
+      try {
+        const d = JSON.parse(all[p]);
+        if (now - d.at < 90 * 86400000) devices.push({ id: p.slice(4), name: d.name, app: d.app, at: d.at });
+      } catch (err) { /* skip */ }
+    });
 
     const changes = req.changes || {};
     const since = Number(req.since || 0);
@@ -88,12 +128,23 @@ function doPost(e) {
       if (items.length) written += upsert_(sh, k, items, now);
       data[k] = readSince_(sh, k, since, pushed);
     });
-    return out_({ ok: true, v: 3, now: now, written: written, data: data, baby: baby });
+    return out_({ ok: true, v: SCRIPT_VERSION, now: now, written: written, data: data, baby: baby, conf: conf, devices: devices });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Applies TIME_ZONE and SHEET_TITLE once, and again whenever they change. */
+function setup_(ss, props) {
+  const want = JSON.stringify([TIME_ZONE, SHEET_TITLE]);
+  if (props.getProperty('setup') === want) return;
+  try {
+    if (TIME_ZONE && ss.getSpreadsheetTimeZone() !== TIME_ZONE) ss.setSpreadsheetTimeZone(TIME_ZONE);
+    if (SHEET_TITLE && /^Untitled/i.test(ss.getName())) ss.rename(SHEET_TITLE);
+  } catch (err) { /* a typo in the options shouldn't stop syncing */ }
+  props.setProperty('setup', want);
 }
 
 function sheetFor_(ss, k) {

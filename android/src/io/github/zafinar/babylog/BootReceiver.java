@@ -1,4 +1,4 @@
-package com.llaveshi.babylog;
+package io.github.zafinar.babylog;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

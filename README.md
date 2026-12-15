@@ -37,6 +37,8 @@ No account. No ads. Nothing to pay for. Your data stays on your phone. If you wa
 
 > Updates install the same way: open the same link and tap Install. Your data is kept.
 
+> **Installed Baby Log before version 1.6?** Version 1.6 installs as a new app next to the old one (its app ID changed). Open the new one, connect it to your Google Sheet with the code from **Share connection** (everything comes back), then uninstall the old Baby Log. Not using Google Sheets? In the old app tap **Settings → Export**, then **Import & merge** in the new one.
+
 ### Computer
 Open **zafinar.github.io/babylog** in Chrome, Edge or Safari. In Chrome or Edge you can also click the **install icon** at the right end of the address bar to give it its own window.
 
@@ -61,37 +63,41 @@ If your partner already set up Baby Log and linked it to Google Sheets, tap **"A
 | **Time a breastfeed** | Tap **Breast**, then **Left** or **Right**. Tap the other side to switch, and **Done** to finish. |
 | **Never miss a medicine dose** | **Health → Medicines → Add schedule.** Enter the medicine, the dose and the times. Doses still due appear at the top of every check-in. |
 | **Get feeding reminders** | Tap the **Next feed** card on Today. Notifications work in the Android app. |
+| **Get reminded about a to-do** | **Health → To-dos**, tap one (or **Add**). Set a **Deadline** and **Remind me**: "1 day before" and the other buttons fill in the time. |
+| **Get reminded about an appointment** | **Health → Appointments.** Pick **Remind me: 1 hour, 3 hours or 1 day before.** |
+| **Silence reminders on one phone** | **Settings → Notifications on this phone.** Reminders stay on for the other phone. |
 | **Plan pumping sessions** | Tap **Pump → Set up a pumping schedule.** |
 | **Prepare for a doctor visit** | **Health → Share summary for the pediatrician.** Questions you jot down are included. |
 | **See patterns** | Open **Trends**. |
 | **Back up without Google** | **Settings → Export.** Keep the file somewhere safe. |
 
-On an iPhone, web apps can't send notifications by themselves. Use **Add to Calendar** on the pumping and medicine screens, and your Calendar will remind you instead.
+On an iPhone, web apps can't send notifications by themselves. Use **Add to Calendar** on the pumping, medicine, to-do and appointment screens, and your Calendar will remind you instead.
 
 ---
 
 ## Share Baby Log between two phones
 
-This links both parents' phones to the same log, using a free Google Sheet that you own. Anything either of you logs shows up on the other phone within seconds.
+This links both parents' phones to the same log, using a free Google Sheet that you own. Anything either of you logs shows up on the other phone within seconds, and so do reminders, the pumping plan and a feed or nap timer that's running.
 
 **You need:** a computer, a Google account (Gmail works), Baby Log on both phones, and about **10 minutes**. You only do this once.
 
 > Don't need sharing? Skip this whole section. Baby Log works fully on one phone.
 
+> **Shortcut:** on your computer, open **zafinar.github.io/babylog**, then **Settings** (the gear) **→ Google Sheets sync → Set up a new Google Sheet**. It shows these same steps with a **Copy script** button. On a phone, **Send to computer** emails you the script and the steps.
+
 ### Part 1: Make the Sheet (1 minute)
 1. On your **computer**, sign in to your Google account.
-2. In the address bar, type **sheets.new** and press Enter. A new, empty spreadsheet opens.
-3. Click **"Untitled spreadsheet"** at the top left and name it **Baby Log**.
+2. In the address bar, type **sheets.new** and press Enter. A new, empty spreadsheet opens. (The script names it **Baby Log** for you.)
 
 ### Part 2: Add the Baby Log script (3 minutes)
 1. In the Sheet's menu, click **Extensions → Apps Script**. A new tab opens with some code in it.
 2. Click **"Untitled project"** at the top and name it **Baby Log sync**.
 3. Click inside the code area. Press **Ctrl+A** (Mac: **Cmd+A**) to select everything, then **Delete**. The area is now empty.
-4. Below this list, click **"Click here to show the Baby Log sync script"**. Hover over the code and click the **copy icon** (two small squares) at its top-right corner.
+4. Copy the script: in Baby Log's **Set up a new Google Sheet** screen, tap **Copy script**. Or, below this list, click **"Click here to show the Baby Log sync script"**, hover over the code and click the **copy icon** (two small squares) at its top-right corner.
 5. Go back to the Apps Script tab, click in the empty area, and paste with **Ctrl+V** (Mac: **Cmd+V**).
 6. Click the **Save** icon (the little disk) above the code.
 
-You don't need to change anything in the script.
+You don't need to change anything in the script. Its three options at the top (passphrase, time zone, spreadsheet name) are all optional; the app's **Copy script** fills them in for you.
 
 <details>
 <summary><b>Click here to show the Baby Log sync script</b></summary>
@@ -99,9 +105,11 @@ You don't need to change anything in the script.
 <!-- SYNC-SCRIPT:START -->
 ```javascript
 /**
- * Baby Log sync for Google Sheets (script version 3)
+ * Baby Log sync for Google Sheets (script version 4)
  *
  * Step-by-step guide: https://github.com/zafinar/babylog#share-baby-log-between-two-phones
+ * Easiest: in Baby Log, open Settings > Google Sheets sync > Set up a new Google Sheet. It copies this
+ * script for you with the options below filled in.
  *
  * Short version:
  *  1. In a new Google Sheet: Extensions > Apps Script. Delete what is there, paste this whole file, click Save.
@@ -114,13 +122,19 @@ You don't need to change anything in the script.
  * random passphrase that only your phones know. To start over (for example, if both phones were reset),
  * pick forgetPassphrase in the menu next to "Debug" above, click Run, then connect again.
  *
- * Optional: to choose the passphrase yourself, replace 'CHANGE ME' below with it.
- *
- * After changing this script: Deploy > Manage deployments > pencil icon > Version: New version > Deploy.
- * The URL stays the same. The app is the main copy: edits typed into the tabs are not sent back to the
+ * Updating to a newer version of this script: paste it over the old one, click Save, then
+ * Deploy > Manage deployments > pencil icon > Version: New version > Deploy. The URL stays the same and
+ * your phones keep working. The app is the main copy: edits typed into the tabs are not sent back to the
  * phones. Don't rename, delete or reorder the columns.
  */
-const SECRET = 'CHANGE ME';
+
+// ----- Options (all optional) -----
+const SECRET = 'CHANGE ME';       // Leave as is: the first phone that connects sets the passphrase.
+const TIME_ZONE = '';             // Time zone for dates in the tabs, like 'America/New_York'. Blank: your Google account's.
+const SHEET_TITLE = 'Baby Log';   // Renames the spreadsheet if it is still called "Untitled spreadsheet".
+// ----- End of options -----
+
+const SCRIPT_VERSION = 4;
 
 const TABS = {
   entries:   { name: 'Log',          view: ['When', 'Type', 'Details', 'Note', 'Logged by'] },
@@ -133,7 +147,7 @@ const TABS = {
 const META = ['id', 'updated', 'server_time', 'deleted', 'json'];
 
 function doGet() {
-  return out_({ ok: true, app: 'babylog-sync', v: 3 });
+  return out_({ ok: true, app: 'babylog-sync', v: SCRIPT_VERSION });
 }
 
 function doPost(e) {
@@ -169,12 +183,44 @@ function doPost(e) {
     if (now <= lastNow) now = lastNow + 1;
     props.setProperty('lastNow', String(now));
 
+    setup_(ss, props);
+    const all = props.getProperties();
+
     // Baby profile: newest edit wins.
-    let baby = JSON.parse(props.getProperty('baby') || 'null');
+    let baby = JSON.parse(all.baby || 'null');
     if (req.baby && (req.baby.u || 0) > ((baby && baby.u) || 0)) {
       baby = req.baby;
       props.setProperty('baby', JSON.stringify(baby));
     }
+
+    // Shared settings (feeding reminder, pumping plan, units, running timers): newest edit wins, per setting.
+    const conf = {};
+    Object.keys(all).forEach(function (p) {
+      if (p.indexOf('conf.') === 0) { try { conf[p.slice(5)] = JSON.parse(all[p]); } catch (err) { /* skip */ } }
+    });
+    const inConf = req.conf && typeof req.conf === 'object' ? req.conf : {};
+    Object.keys(inConf).forEach(function (k) {
+      const it = inConf[k];
+      if (!/^[a-zA-Z0-9_]{1,40}$/.test(k) || !it || typeof it !== 'object') return;
+      if ((Number(it.u) || 0) > ((conf[k] && Number(conf[k].u)) || 0)) {
+        conf[k] = it;
+        props.setProperty('conf.' + k, JSON.stringify(it));
+      }
+    });
+
+    // Which phones use this Sheet, and their app versions (shown in Baby Log's sync screen).
+    if (req.did && /^[a-z0-9]{6,40}$/.test(String(req.did))) {
+      props.setProperty('dev.' + req.did, JSON.stringify({ name: String(req.device || '').slice(0, 60), app: String(req.app || '').slice(0, 12), at: now }));
+      all['dev.' + req.did] = props.getProperty('dev.' + req.did);
+    }
+    const devices = [];
+    Object.keys(all).forEach(function (p) {
+      if (p.indexOf('dev.') !== 0) return;
+      try {
+        const d = JSON.parse(all[p]);
+        if (now - d.at < 90 * 86400000) devices.push({ id: p.slice(4), name: d.name, app: d.app, at: d.at });
+      } catch (err) { /* skip */ }
+    });
 
     const changes = req.changes || {};
     const since = Number(req.since || 0);
@@ -188,12 +234,23 @@ function doPost(e) {
       if (items.length) written += upsert_(sh, k, items, now);
       data[k] = readSince_(sh, k, since, pushed);
     });
-    return out_({ ok: true, v: 3, now: now, written: written, data: data, baby: baby });
+    return out_({ ok: true, v: SCRIPT_VERSION, now: now, written: written, data: data, baby: baby, conf: conf, devices: devices });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Applies TIME_ZONE and SHEET_TITLE once, and again whenever they change. */
+function setup_(ss, props) {
+  const want = JSON.stringify([TIME_ZONE, SHEET_TITLE]);
+  if (props.getProperty('setup') === want) return;
+  try {
+    if (TIME_ZONE && ss.getSpreadsheetTimeZone() !== TIME_ZONE) ss.setSpreadsheetTimeZone(TIME_ZONE);
+    if (SHEET_TITLE && /^Untitled/i.test(ss.getName())) ss.rename(SHEET_TITLE);
+  } catch (err) { /* a typo in the options shouldn't stop syncing */ }
+  props.setProperty('setup', want);
 }
 
 function sheetFor_(ss, k) {
@@ -328,6 +385,8 @@ function out_(obj) {
 
 > Treat that code like a house key. Anyone who has it can read and add to your baby's log. Only send it to your partner.
 
+**Who's connected:** **Settings → Google Sheets sync** lists the phones on your Sheet and the Baby Log version each runs.
+
 **What you get:** your Google Sheet fills up with readable tabs (Log, Medicines, Appointments, Vaccines, Questions, To-dos) that you can view, sort or share with grandparents (view only). The phones are the main copy, so edits typed into the Sheet aren't sent back to the phones.
 
 ---
@@ -341,7 +400,8 @@ function out_(obj) {
 | **"Link not found"** | The link got cut off. Copy it again from Apps Script (**Deploy → Manage deployments**). It must end in **/exec**. |
 | **"Wrong passphrase"** | Someone typed their own passphrase into the script. Tap **"I typed my own passphrase into the script"** and enter it. |
 | **"No connection"** | You're offline. Keep logging: everything syncs when you're back online. |
-| **"Medicine schedules aren't syncing yet"** | Your script is older than the app. Paste the newest script (Part 2, steps 3–6), then **Deploy → Manage deployments → pencil icon → Version: New version → Deploy.** The link stays the same. |
+| **"Update your Google Sheets script"** | Your Sheet's script is older than the app. Tap the message: it shows 4 steps and a **Copy script** button. In short: paste the new script over the old one, **Save**, then **Deploy → Manage deployments → pencil icon → Version: New version → Deploy.** The link stays the same, and both phones keep working. Tap **Check again** when done. |
+| **"Update Baby Log on this phone"** or **"… runs Baby Log 1.5"** | One phone has an older app. Android: install the latest from **zafinar.github.io/babylog/BabyLog.apk**. iPhone: close Baby Log completely and open it again. |
 | **Both phones were reset, or nobody has the code** | In Apps Script, pick **forgetPassphrase** in the menu next to **Debug**, click **Run**, then connect again from Part 4. Your data in the Sheet stays. |
 | **The cloud at the top is red** | Open **Settings → Google Sheets sync** to see the reason, then check this table. |
 | **I logged something by mistake** | Tap it in the **Log** tab and tap the trash icon. Right after saving, you can also tap **Undo**. |
@@ -368,7 +428,7 @@ Baby Log is free to use, copy, change and share for any **noncommercial** purpos
 |---|---|
 | `index.html`, `app.js`, `style.css`, `sw.js`, `manifest.webmanifest`, `icons/` | The app: a self-contained offline web app, served by GitHub Pages from the repo root. |
 | `android/` | A small native Android shell (WebView, file storage, notifications, backups, HTTPS for sync) that packages the same web files. |
-| `sheets/Code.gs` | The Google Apps Script sync endpoint. The script in this README is generated from it. |
+| `sheets/Code.gs` | The Google Apps Script sync endpoint. After changing it, run `python3 sheets/embed.py`: it copies the script into `sync-script.js` (the app's Copy script button) and into this README. Bump `SCRIPT_VERSION` there and `SCRIPT_V` in `app.js` together. |
 
 **Android build** (no Android Studio needed):
 ```
@@ -380,4 +440,6 @@ The signing key's password lives in `android/keystore/password.txt` (or set `KS_
 
 **Web updates:** bump `VERSION` in `sw.js` whenever the web files change, so installed copies refresh.
 
-**Sync model:** the app is the source of truth. Every item has an id and an `updated` time; the newest edit wins and deletions travel as tombstones. The script keeps a strictly increasing server clock, so each phone asks only for changes since its last sync. The first phone to connect sets the passphrase, unless `SECRET` is set in the script.
+**Android app ID:** `io.github.zafinar.babylog`. If you publish a fork, change it (and the Java package) so it doesn't clash.
+
+**Sync model:** the app is the source of truth. Every item has an id and an `updated` time; the newest edit wins and deletions travel as tombstones. The script keeps a strictly increasing server clock, so each phone asks only for changes since its last sync. The first phone to connect sets the passphrase, unless `SECRET` is set in the script. Shared settings (feeding reminder, pumping plan, units, running timers) are stored per setting in the script's properties, also newest-edit-wins; notification mutes, theme and the phone's name stay on each phone. Each sync reports the script version (`v`) and the phones on the Sheet, which drives the in-app update prompts.

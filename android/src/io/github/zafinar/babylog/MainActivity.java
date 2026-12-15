@@ -1,6 +1,9 @@
-package com.llaveshi.babylog;
+package io.github.zafinar.babylog;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -321,6 +324,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void copyText(final String text) {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Baby Log", text));
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void share(final String text, final String subject) {
             runOnUiThread(new Runnable() {
                 public void run() {
@@ -439,7 +452,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.5";
+            return "1.6";
         }
     }
 }

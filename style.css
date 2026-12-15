@@ -467,3 +467,11 @@ body.has-fab #view { padding-bottom: calc(156px + env(safe-area-inset-bottom)); 
 .steps li { margin-bottom: 10px; padding-left: 2px; }
 .steps li::marker { font-weight: 700; color: var(--accent); }
 a.linkbtn { text-decoration: none; }
+
+/* ---------- 1.6: sync setup, version check, phones list ---------- */
+.note-box.warnbox { border: 1.5px solid var(--accent); margin-top: 10px; }
+details.more { margin: 2px 0 10px; }
+details.more > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; padding: 6px 2px; list-style-position: inside; }
+.devlist .item .main { cursor: default; }
+b.warn, .warn { color: var(--red); }
+.hint svg { width: 14px; height: 14px; vertical-align: -2px; }
