@@ -35,7 +35,7 @@ No account. No ads. Nothing to pay for. Your data stays on your phone. If you wa
 5. Tap **Install**. If Google Play Protect shows a warning, tap **More details → Install anyway**. It warns only because the app isn't from the Play Store.
 6. Open **Baby Log**.
 
-> Updates install the same way: open the same link and tap Install. Your data is kept.
+> Updates install the same way: open the same link and tap Install. Your data is kept. Baby Log tells you on the Today screen when a new version is out.
 
 > **Installed Baby Log before version 1.6?** Version 1.6 installs as a new app next to the old one (its app ID changed). Open the new one, connect it to your Google Sheet with the code from **Share connection** (everything comes back), then uninstall the old Baby Log. Not using Google Sheets? In the old app tap **Settings → Export**, then **Import & merge** in the new one.
 
@@ -377,13 +377,11 @@ function out_(obj) {
 3. You should see **"Connected"**, and a **green cloud** appears at the top of the app.
 
 ### Part 5: Add the other parent's phone (1 minute)
-1. On **your** phone: **Settings → Google Sheets sync → Share connection.** Send the code to your partner (text, WhatsApp or email).
-2. On **their** phone, open Baby Log:
-   - New install: on the welcome screen, tap **"Already set up on another phone?"**
-   - Already using it: go to **Settings → Google Sheets sync**
-3. Paste the code and tap **Connect**. Done: you're both on the same log.
+1. On **your** phone: **Settings → Google Sheets sync → Share connection.** A QR code appears.
+2. On **their** phone, open the **camera**, point it at the code and tap the link that pops up. (Not side by side? Tap **Send as a message** instead and they open the link.)
+3. The page that opens walks them through it: tap **Copy code**, open Baby Log, tap **"Already set up on another phone?"** (or **Settings → Google Sheets sync**), tap **Paste**, then **Connect**. Done: you're both on the same log.
 
-> Treat that code like a house key. Anyone who has it can read and add to your baby's log. Only send it to your partner.
+> Treat that QR code and link like a house key. Anyone who has them can read and add to your baby's log. Only share them with your partner.
 
 **Who's connected:** **Settings → Google Sheets sync** lists the phones on your Sheet and the Baby Log version each runs.
 
@@ -416,6 +414,10 @@ Baby Log has no server and no account. Your log lives on your phone (in the Andr
 
 Baby Log is a tracking tool. It doesn't diagnose anything, check medicine doses or replace your pediatrician. If you're worried about your baby, call your pediatrician, or emergency services in an emergency.
 
+## Ideas or problems?
+
+In Baby Log: **Settings → Ideas or problems?** It opens a short form on GitHub with your app version already filled in. Or go straight to [github.com/zafinar/babylog/issues](https://github.com/zafinar/babylog/issues). Posting needs a free GitHub account. Posts are public, so leave out your baby's name, health details and your Google Sheets link or code.
+
 ## License
 
 Baby Log is free to use, copy, change and share for any **noncommercial** purpose, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Noncommercial purposes include personal and family use, study and hobby projects, and use by charities, schools and public health organizations. Commercial use isn't permitted. Copies you share must include the license and its Required Notice line.
@@ -438,7 +440,12 @@ android/build.sh               # -> android/dist/BabyLog.apk
 ```
 The signing key's password lives in `android/keystore/password.txt` (or set `KS_PASS`). Updates only install over an existing app when they're signed with the same key. For each release, bump `android:versionCode` and copy the new `android/dist/BabyLog.apk` to the repo root, which is where the download link points.
 
-**Web updates:** bump `VERSION` in `sw.js` whenever the web files change, so installed copies refresh.
+**Releasing a new version:**
+1. Bump `APP_VERSION` in `app.js`, `VERSION` in `sw.js`, `android:versionCode`/`versionName` in `android/AndroidManifest.xml` and `version()` in `MainActivity.java`.
+2. Build, then copy `android/dist/BabyLog.apk` to the repo root.
+3. Last, set `version` (and a one-line `notes`) in `version.json`. Apps check it every few hours and show an update notice, so change it only once the new files are on GitHub Pages.
+
+**Third-party code:** `qrcode.js` is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT license (notice kept at the top of the file).
 
 **Android app ID:** `io.github.zafinar.babylog`. If you publish a fork, change it (and the Java package) so it doesn't clash.
 

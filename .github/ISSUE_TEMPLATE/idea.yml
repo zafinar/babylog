@@ -1,0 +1,26 @@
+name: Suggest an idea
+description: Something that would make Baby Log more useful.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas from parents shape what gets built next.
+        **This page is public.** Please don't include your baby's name, health details, or your Google Sheets link or sync code.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What would you like Baby Log to do, and what would it help you with?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Baby Log version
+      placeholder: "1.7"
+  - type: input
+    id: platform
+    attributes:
+      label: Phone or computer
+      placeholder: "Android app, iPhone (Home Screen), Computer browser..."

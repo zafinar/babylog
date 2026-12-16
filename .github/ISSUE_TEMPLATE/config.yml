@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup guide and troubleshooting
+    url: https://github.com/zafinar/babylog#if-something-isnt-working
+    about: Most sync problems are covered here, step by step.

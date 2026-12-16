@@ -450,9 +450,42 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** GET with the same https-only rules as http(); used for the update check (version.json). */
+        @JavascriptInterface
+        public void httpGet(final String url, final String cb) {
+            new Thread(new Runnable() {
+                public void run() {
+                    int code;
+                    String text;
+                    try {
+                        String[] r = request(url, null);
+                        code = Integer.parseInt(r[0]);
+                        text = r[1];
+                    } catch (Exception e) {
+                        code = -1;
+                        text = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    }
+                    js("window.__httpCb&&window.__httpCb(" + JSONObject.quote(cb) + "," + code + "," + JSONObject.quote(text) + ")");
+                }
+            }).start();
+        }
+
+        /** The Paste button on the sync screen. Android 12+ shows its own "pasted from" notice. */
+        @JavascriptInterface
+        public String readClipboard() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return "";
+                CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(MainActivity.this);
+                return t == null ? "" : t.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public String version() {
-            return "1.6";
+            return "1.7";
         }
     }
 }

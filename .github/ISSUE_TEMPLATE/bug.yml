@@ -1,0 +1,44 @@
+name: Report a problem
+description: Something in Baby Log doesn't work the way it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time, especially with a newborn at home.
+        **This page is public.** Please don't include your baby's name, health details, or your Google Sheets link or sync code.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: "I tapped Check in, ticked Diaper and Bottle, and..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again (if you know them)
+      placeholder: |
+        1. Open Settings
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Baby Log version
+      description: Filled in by the app. Otherwise, it's at the bottom of Settings.
+      placeholder: "1.7"
+  - type: input
+    id: platform
+    attributes:
+      label: Phone or computer
+      description: Filled in by the app. Add your phone model if you like.
+      placeholder: "Android app, iPhone (Home Screen), Computer browser..."
+  - type: dropdown
+    id: sync
+    attributes:
+      label: Using Google Sheets sync?
+      options:
+        - "Yes"
+        - "No"
+        - "Not sure"

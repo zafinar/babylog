@@ -3,9 +3,11 @@
 (function () {
   var A = window.Android || null;
   var KEY = 'babylog.v1';
-  var APP_VERSION = '1.6';
+  var APP_VERSION = '1.7';
   var SCRIPT_V = 4; // the Google Sheets script version this app expects
-  var APK_URL = 'https://zafinar.github.io/babylog/BabyLog.apk';
+  var SITE_URL = 'https://zafinar.github.io/babylog/';
+  var APK_URL = SITE_URL + 'BabyLog.apk';
+  var ISSUES_URL = 'https://github.com/zafinar/babylog/issues/new';
   var GUIDE_URL = 'https://github.com/zafinar/babylog#share-baby-log-between-two-phones';
   var HELP_URL = 'https://github.com/zafinar/babylog#readme';
   var IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -428,6 +430,11 @@
     if (syncOn() && S.sync.sv > SCRIPT_V && !dis['appold:' + S.sync.sv]) {
       out.push({ level: 'amber', icon: 'download', key: 'appold:' + S.sync.sv, open: A ? 'getApk' : null, title: 'Update Baby Log on this phone',
         body: 'Your Google Sheet uses a newer sync script than this app knows. ' + (A ? 'Tap to download the latest version. It installs over this one and keeps your data.' : 'Close Baby Log completely and open it again to load the latest version.') });
+    }
+    var up = S.settings.upd;
+    if (up && up.v && verLess(APP_VERSION, up.v) && !dis['update:' + up.v]) {
+      out.push({ level: 'blue', icon: 'download', key: 'update:' + up.v, open: A ? 'getApk' : 'reloadApp', title: 'Baby Log ' + up.v + ' is ' + (A ? 'available' : 'ready'),
+        body: (up.notes ? up.notes + ' ' : '') + (A ? 'Tap to download. It installs over this version and keeps your data.' : 'Tap to load it.') });
     }
     oldPhones().forEach(function (d) {
       var k = 'oldphone:' + d.id + ':' + d.app;
@@ -1242,7 +1249,7 @@
       '<div class="btns" style="margin-top:0"><button class="btn ghost" data-act="summary">' + icon('share') + 'Share summary</button></div>' +
       '<div class="btns"><button class="btn danger" style="flex:1" data-act="eraseAll">' + icon('trash') + 'Erase all data</button></div>' +
       '<p class="faint tiny" style="text-align:center;margin-top:18px">Baby Log ' + APP_VERSION + (A ? '' : IS_IOS ? ' for iPhone' : ' web') + ' · ' + (syncOn() ? 'data on this phone and your Google Sheet' : 'data stored only on this device') + '</p>' +
-      '<p style="text-align:center;margin-top:14px"><a class="linkbtn small" href="' + HELP_URL + '" target="_blank" rel="noopener">Help &amp; guide</a></p>' +
+      '<p class="footlinks"><a class="linkbtn small" href="' + HELP_URL + '" target="_blank" rel="noopener">Help &amp; guide</a><button class="linkbtn small" data-act="checkUpdate">Check for updates</button><button class="linkbtn small" data-act="feedback">Ideas or problems?</button></p>' +
       '<p class="faint tiny" style="text-align:center;margin-top:4px">A tracking tool, not medical advice. If you are worried about your baby, call your pediatrician.<br>Free for noncommercial use under the PolyForm Noncommercial License 1.0.0.</p>';
     openSheet(h, { kind: 'settings' });
   }
@@ -1276,6 +1283,20 @@
       { text: 'Add baby to health insurance', note: 'Employer plans must give at least 30 days from birth (check your plan; some allow more). Coverage is retroactive to the birth date if you enroll in time.' },
       { text: 'Decide whether to combine both parents’ health plans', note: 'The birth is a qualifying event for this too. Line up the new plan before dropping the old one.' }
     ].forEach(function (t) { upsert('todos', { id: uid(), text: t.text, due: due, note: t.note, done: false }); });
+  }
+
+  /* ================= feedback ================= */
+  function platformName() { return A ? 'Android app' : IS_IOS ? (isStandalone() ? 'iPhone (Home Screen)' : 'iPhone (Safari)') : /Android/i.test(navigator.userAgent) ? 'Android browser' : 'Computer browser'; }
+  function issueUrl(tpl) { return ISSUES_URL + '?template=' + tpl + '&version=' + encodeURIComponent(APP_VERSION) + '&platform=' + encodeURIComponent(platformName()); }
+  function openFeedback() {
+    var h = sheetHead('Ideas or problems?', 'question') +
+      '<p class="muted" style="margin:-4px 0 14px">Baby Log is a free project made by a parent. Reports and ideas go to its public page on GitHub (a free GitHub account is needed to post).</p>' +
+      '<a class="btn" style="width:100%;text-decoration:none" href="' + issueUrl('bug.yml') + '" target="_blank" rel="noopener">' + icon('alert') + 'Report a problem</a>' +
+      '<a class="btn ghost" style="width:100%;text-decoration:none;margin-top:10px" href="' + issueUrl('idea.yml') + '" target="_blank" rel="noopener">' + icon('note') + 'Suggest an idea</a>' +
+      '<p class="hint warn" style="margin-top:14px">Posts are public. Don’t include your baby’s name, health details, or your Google Sheets link or code.</p>' +
+      '<p class="hint">Your version (Baby Log ' + APP_VERSION + ', ' + platformName() + ') is filled in for you.</p>' +
+      '<div class="btns"><button class="btn ghost" data-act="settings">Back</button></div>';
+    openSheet(h, { kind: 'feedback' });
   }
 
   /* ================= theme ================= */
@@ -1563,6 +1584,135 @@
       return res;
     });
   }
+  /* ----- update notice: the site publishes version.json; the app compares it with its own version ----- */
+  var updChecking = false;
+  function httpGet(url) {
+    return new Promise(function (res) {
+      if (A && A.httpGet) {
+        var id = 'g' + (++httpSeq);
+        httpCbs[id] = function (c, t) { res({ code: c, text: t }); };
+        A.httpGet(url, id);
+        return;
+      }
+      fetch(url, { cache: 'no-store' }).then(function (r) { return r.text().then(function (t) { res({ code: r.status, text: t }); }); }, function (e) { res({ code: -1, text: String(e) }); });
+    });
+  }
+  function checkUpdate(manual) {
+    var now = Date.now();
+    if (updChecking || (!manual && now - (S.settings.updAt || 0) < 6 * HOUR)) return Promise.resolve(null);
+    if (!A && !/^https?:/.test(location.protocol)) return Promise.resolve(null);
+    updChecking = true;
+    var url = (A ? SITE_URL : '') + 'version.json?t=' + now;
+    return httpGet(url).then(function (r) {
+      updChecking = false;
+      var j = null;
+      try { j = r.code === 200 ? JSON.parse(r.text) : null; } catch (e) { j = null; }
+      if (!j || !j.version) { if (manual) toast('Could not check for updates. Are you online?'); return null; }
+      S.settings.updAt = now;
+      S.settings.upd = { v: String(j.version), notes: String(j.notes || '').slice(0, 200) };
+      save();
+      var newer = verLess(APP_VERSION, S.settings.upd.v);
+      if (manual) {
+        if (newer) delete S.settings.dismissed['update:' + S.settings.upd.v];
+        toast(newer ? 'Baby Log ' + S.settings.upd.v + ' is available. See the Today screen' : 'You have the latest version (' + APP_VERSION + ')');
+      }
+      if (newer) render();
+      return S.settings.upd;
+    });
+  }
+  /* Web: fetch the new files and reload. The service worker swaps its cache when a new version is published. */
+  function reloadApp() {
+    toast('Loading the new version…');
+    var done = false, go = function () { if (!done) { done = true; location.reload(); } };
+    if (!('serviceWorker' in navigator)) { go(); return; }
+    navigator.serviceWorker.addEventListener('controllerchange', go);
+    navigator.serviceWorker.getRegistration().then(function (reg) { if (reg) return reg.update(); }).catch(function () { });
+    setTimeout(go, 4000);
+  }
+
+  /* ----- QR code and join links for adding the other parent's phone ----- */
+  function loadJs(src, name) {
+    if (window[name]) return Promise.resolve(window[name]);
+    return new Promise(function (res, rej) {
+      var el = document.createElement('script');
+      el.src = src;
+      el.onload = function () { if (window[name]) res(window[name]); else rej(new Error('empty')); };
+      el.onerror = function () { el.remove(); rej(new Error('load')); };
+      document.head.appendChild(el);
+    });
+  }
+  function qrSvg(text) {
+    var q = window.qrcode(0, 'M');
+    q.addData(text, 'Byte');
+    q.make();
+    var n = q.getModuleCount(), d = '';
+    for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + (c + 4) + ' ' + (r + 4) + 'h1v1h-1z';
+    return '<svg viewBox="0 0 ' + (n + 8) + ' ' + (n + 8) + '" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+  }
+  function siteBase() { return A || !/^https?:/.test(location.protocol) ? SITE_URL : location.origin + location.pathname.replace(/index\.html$/, ''); }
+  /* The sync link and passphrase, as a link to Baby Log. The part after # never reaches any server. */
+  function joinLink() {
+    var m = /^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]+)\/exec$/.exec(S.sync.url);
+    return siteBase() + '#join=' + (m ? m[1] : 'u:' + encodeURIComponent(S.sync.url)) + '&p=' + encodeURIComponent(S.sync.secret);
+  }
+  function parseJoin(str) {
+    var m = /#join=([^\s&]+)&p=(\S+)/.exec(str || '');
+    if (!m) return null;
+    try {
+      var url = m[1].indexOf('u:') === 0 ? decodeURIComponent(m[1].slice(2)) : 'https://script.google.com/macros/s/' + m[1] + '/exec';
+      if (!/^https:\/\//.test(url)) return null;
+      return { url: url, secret: decodeURIComponent(m[2]), link: m[0] };
+    } catch (e) { return null; }
+  }
+  function openShareConn() {
+    var link = joinLink();
+    var h = sheetHead('Add the other parent’s phone', 'sync') +
+      '<p class="muted" style="margin:-4px 0 12px">On the other phone, open the <b>camera</b> and point it at this code, then tap the link that appears. Or send the link as a message.</p>' +
+      '<div class="qrbox" id="qrBox"><span class="muted small">Making the code…</span></div>' +
+      '<div class="btns"><button class="btn" data-act="shareSend">' + icon('share') + 'Send as a message</button><button class="btn ghost" data-act="shareCopy">' + icon('copy') + 'Copy link</button></div>' +
+      '<p class="hint warn" style="margin-top:12px">This code is the key to your baby’s log. Show or send it only to your partner.</p>' +
+      '<div class="btns"><button class="btn ghost" data-act="syncBack">Back</button></div>';
+    openSheet(h, { kind: 'shareConn', link: link });
+    loadJs('qrcode.js', 'qrcode').then(function () {
+      var box = $('#qrBox');
+      if (box && sheetCtx && sheetCtx.kind === 'shareConn') box.innerHTML = qrSvg(link);
+    }, function () { var box = $('#qrBox'); if (box) box.innerHTML = '<span class="muted small">Could not make the QR code here. Send the link instead.</span>'; });
+  }
+  function shareMessage(link) {
+    return 'Join our Baby Log! Keep this link private.\n\nOpen it on your phone, or paste it into Baby Log (Settings > Google Sheets sync) and tap Connect:\n\n' + link;
+  }
+  /* Someone opened a join link in a browser: help them get the code into the Baby Log app (or connect right here). */
+  function openJoin(j) {
+    var android = /Android/i.test(navigator.userAgent), iosSafari = IS_IOS && !isStandalone();
+    var sameSheet = syncOn() && S.sync.url === j.url;
+    var h = sheetHead('Join a Baby Log', 'sync');
+    if (sameSheet) {
+      h += '<p class="muted" style="margin:-4px 0 14px">This Baby Log is already connected to that Google Sheet. Nothing to do.</p><div class="btns"><button class="btn" data-act="closeSheet">OK</button></div>';
+      openSheet(h, { kind: 'join', join: j });
+      return;
+    }
+    h += '<p class="muted" style="margin:-4px 0 14px">Someone shared their Baby Log with you. ' + (syncOn() ? '<b>Note:</b> this Baby Log is connected to a different Sheet right now. ' : '') + '</p>';
+    if (iosSafari) {
+      h += '<ol class="steps"><li>Tap <b>Copy code</b> below.</li><li>Open <b>Baby Log</b> from your Home Screen. Not there yet? Tap the <b>Share</b> button, then <b>Add to Home Screen</b>, and open it from the new icon.</li>' +
+        '<li>On the welcome screen tap <b>Already set up on another phone?</b> (or go to <b>Settings → Google Sheets sync</b>), tap <b>Paste</b>, then <b>Connect</b>.</li></ol>' +
+        '<div class="btns"><button class="btn" data-act="joinCopy">' + icon('copy') + 'Copy code</button></div>';
+    } else if (android) {
+      h += '<ol class="steps"><li>Tap <b>Copy code</b> below.</li><li>Open the <b>Baby Log</b> app. Don’t have it? <a class="linkbtn" href="' + APK_URL + '">Download it for Android</a>, install it and open it.</li>' +
+        '<li>Tap <b>Already set up on another phone?</b> (or go to <b>Settings → Google Sheets sync</b>), tap <b>Paste</b>, then <b>Connect</b>.</li></ol>' +
+        '<div class="btns"><button class="btn" data-act="joinCopy">' + icon('copy') + 'Copy code</button></div>' +
+        '<button class="linkbtn small" style="display:block;margin:14px auto 0" data-act="joinHere">Or use Baby Log here in the browser</button>';
+    } else {
+      h += '<p class="muted">Connect this browser to the shared log, or copy the code to paste into the Baby Log app on another device.</p>' +
+        '<div class="btns"><button class="btn ghost" data-act="joinCopy">' + icon('copy') + 'Copy code</button><button class="btn" data-act="joinHere">Connect here</button></div>';
+    }
+    openSheet(h, { kind: 'join', join: j });
+  }
+  function readClipboard() {
+    try { if (A && A.readClipboard) return Promise.resolve(String(A.readClipboard() || '')); } catch (e) { }
+    if (navigator.clipboard && navigator.clipboard.readText) return navigator.clipboard.readText().catch(function () { return ''; });
+    return Promise.resolve('');
+  }
+
   function verLess(a, b) {
     var x = String(a || '0').split('.'), y = String(b || '0').split('.');
     for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d < 0; }
@@ -1600,7 +1750,7 @@
         '<button class="btn" style="width:100%" data-act="syncSetup">' + icon('copy') + 'Set up a new Google Sheet</button>' +
         '<p class="hint" style="margin:6px 2px 0">Step-by-step guide, with the script ready to copy.</p>' +
         '<div class="flabel" style="margin-top:22px">Already set up?</div>' +
-        '<div class="field"><label>Paste the link from Google, or the code from the other phone</label><textarea class="input" name="syncUrl" style="height:84px" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" spellcheck="false"></textarea></div>' +
+        '<div class="field"><label class="labelrow">Paste the link from Google, or the code from the other phone<button class="linkbtn small" type="button" data-act="syncPaste">Paste</button></label><textarea class="input" name="syncUrl" style="height:84px" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" spellcheck="false"></textarea></div>' +
         '<button class="linkbtn small" style="margin:-4px 2px 12px" data-act="syncOwnPass">I typed my own passphrase into the script</button>' +
         '<div class="field" id="ownPass" hidden><label>Your passphrase</label><input class="input" type="text" name="syncSecret" autocapitalize="off" autocomplete="off" spellcheck="false"></div>' +
         '<div class="hint warn" id="syncErr" hidden></div>' +
@@ -1727,6 +1877,8 @@
   }
   function syncConnect(btn) {
     var raw = fv('syncUrl'), sec = fv('syncSecret');
+    var jn = parseJoin(raw);
+    if (jn) raw = jn.url + '#' + encodeURIComponent(jn.secret);
     var m = raw.match(/https:\/\/\S+/);
     if (!m) { showSyncErr('Paste the web app URL. It starts with https://'); return; }
     var url = m[0];
@@ -2507,11 +2659,29 @@
     syncConnect: function (b) { syncConnect(b); },
     syncTap: function () { syncNow(true); },
     syncNowBtn: function () { syncNow(true).then(function () { if (sheetCtx && sheetCtx.kind === 'sync') openSync(sheetCtx.first); }); },
-    syncShare: function () {
-      var code = S.sync.url + '#' + encodeURIComponent(S.sync.secret);
-      var txt = 'Join our Baby Log! Keep this code private.\n\n1. Open Baby Log (on the welcome screen tap “Already set up on another phone?”, or go to Settings > Google Sheets sync).\n2. Paste this code and tap Connect:\n\n' + code;
-      shareText(txt, 'Baby Log sync code');
+    syncShare: function () { openShareConn(); },
+    shareSend: function () { shareText(shareMessage(sheetCtx.link), 'Join our Baby Log'); },
+    shareCopy: function () { copyText(sheetCtx.link).then(function (ok) { toast(ok ? 'Link copied. Send it only to your partner' : 'Could not copy'); }); },
+    joinCopy: function () { copyText(sheetCtx.join.link).then(function (ok) { toast(ok ? 'Code copied. Now open Baby Log and tap Paste' : 'Could not copy. Long-press to select it instead'); }); },
+    joinHere: function () {
+      var link = sheetCtx.join.link;
+      closeSheet();
+      setTimeout(function () {
+        openSync(!S.baby.dob);
+        var ta = $('#sheet [name="syncUrl"]'), btn = $('#sheet [data-act="syncConnect"]');
+        if (ta && btn) { ta.value = link; syncConnect(btn); }
+      }, 220);
     },
+    syncPaste: function () {
+      readClipboard().then(function (t) {
+        var ta = $('#sheet [name="syncUrl"]');
+        if (t && ta) { ta.value = t.trim(); toast('Pasted. Tap Connect'); }
+        else toast('Nothing to paste. Long-press the box and choose Paste');
+      });
+    },
+    checkUpdate: function () { checkUpdate(true); },
+    reloadApp: function () { reloadApp(); },
+    feedback: function () { openFeedback(); },
     syncDisconnect: function () {
       ask('Disconnect from Google Sheets?', 'This phone stops syncing. Nothing is deleted here or in the Sheet.', 'Disconnect', true).then(function (y) {
         if (!y) return;
@@ -2525,6 +2695,7 @@
       if (r === 'backup') { exportData(); return; }
       if (r === 'scriptUpdate') { openSyncSetup('update'); return; }
       if (r === 'getApk') { location.href = APK_URL; return; }
+      if (r === 'reloadApp') { reloadApp(); return; }
       var p = r.split(':');
       if (p[0] === 'todo') openTodo(JSON.parse(JSON.stringify(findIn('todos', p[1]))));
       if (p[0] === 'appt') openAppt(JSON.parse(JSON.stringify(findIn('appts', p[1]))));
@@ -2643,7 +2814,7 @@
     if (tab !== 'today') { tab = 'today'; render(); return true; }
     return false;
   };
-  window.onAppResume = function () { load(); applyTheme(); render(); syncNow(false); };
+  window.onAppResume = function () { load(); applyTheme(); render(); syncNow(false); checkUpdate(false); };
   window.onAppPause = function () { save(); };
   window.onSystemTheme = function () { applyTheme(); render(); };
   if (window.matchMedia) { try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { applyTheme(); render(); }); } catch (e) { } }
@@ -2667,7 +2838,7 @@
     if (secure && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') { render(); syncNow(false); }
+      if (document.visibilityState === 'visible') { render(); syncNow(false); checkUpdate(false); }
       else save();
     });
   }
@@ -2682,9 +2853,20 @@
   setInterval(function () { if (document.visibilityState !== 'hidden') syncNow(false); }, 120000);
   setInterval(tick, 1000);
   setInterval(function () { if (!$('#sheet').classList.contains('open')) render(); }, 60000);
-  if (!S.baby.dob) setTimeout(function () { openSettings(true); }, 150);
+  var pendingJoin = /^#join=/.test(location.hash) ? parseJoin(location.hash) : null;
+  if (/^#join=/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
+  if (pendingJoin) setTimeout(function () { openJoin(pendingJoin); }, 150);
+  else if (!S.baby.dob) setTimeout(function () { openSettings(true); }, 150);
+  // A join link opened in a tab where Baby Log is already open only changes the # part
+  window.addEventListener('hashchange', function () {
+    if (!/^#join=/.test(location.hash)) return;
+    var j = parseJoin(location.hash);
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { }
+    if (j) { closeSheet(); setTimeout(function () { openJoin(j); }, 220); }
+  });
+  setTimeout(function () { checkUpdate(false); }, 3000);
 
   // exposed for testing in a browser
   window.__babylog = { state: function () { return S; }, load: load, render: render, merge: mergeInto, normalize: normalize, summary: buildSummary, save: save,
-    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, taskAlarms: function () { return taskPlan(); }, shared: function () { return sharedOut(); }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
+    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, taskAlarms: function () { return taskPlan(); }, joinLink: function () { return joinLink(); }, parseJoin: parseJoin, checkUpdate: checkUpdate, shared: function () { return sharedOut(); }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
 })();
