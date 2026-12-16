@@ -3,10 +3,15 @@
 (function () {
   var A = window.Android || null;
   var KEY = 'babylog.v1';
-  var APP_VERSION = '1.7';
+  var APP_VERSION = '1.8';
   var SCRIPT_V = 4; // the Google Sheets script version this app expects
-  var SITE_URL = 'https://zafinar.github.io/babylog/';
-  var APK_URL = SITE_URL + 'BabyLog.apk';
+  // The public demo site. Families host their own copy (a GitHub fork with Pages); the Android app needs no site.
+  var SITE_URL = 'https://zafinar.github.io/babylog/', DEMO_HOST = 'zafinar.github.io';
+  // Downloads and update checks come from the repository itself, not from the demo site.
+  var REPO_URL = 'https://github.com/zafinar/babylog';
+  var APK_URL = REPO_URL + '/raw/main/BabyLog.apk';
+  var UPSTREAM_VERSION_URL = 'https://raw.githubusercontent.com/zafinar/babylog/main/version.json';
+  var HOST_URL = REPO_URL + '#make-your-own-copy-iphone-and-computer';
   var ISSUES_URL = 'https://github.com/zafinar/babylog/issues/new';
   var GUIDE_URL = 'https://github.com/zafinar/babylog#share-baby-log-between-two-phones';
   var HELP_URL = 'https://github.com/zafinar/babylog#readme';
@@ -433,8 +438,15 @@
     }
     var up = S.settings.upd;
     if (up && up.v && verLess(APP_VERSION, up.v) && !dis['update:' + up.v]) {
-      out.push({ level: 'blue', icon: 'download', key: 'update:' + up.v, open: A ? 'getApk' : 'reloadApp', title: 'Baby Log ' + up.v + ' is ' + (A ? 'available' : 'ready'),
-        body: (up.notes ? up.notes + ' ' : '') + (A ? 'Tap to download. It installs over this version and keeps your data.' : 'Tap to load it.') });
+      var how = up.how || (A ? 'apk' : 'reload');
+      out.push({ level: 'blue', icon: 'download', key: 'update:' + up.v, open: how === 'apk' ? 'getApk' : how === 'fork' ? 'forkSync' : 'reloadApp',
+        title: 'Baby Log ' + up.v + (how === 'apk' ? ' is available' : how === 'fork' ? ' is out' : ' is ready'),
+        body: (up.notes ? up.notes + ' ' : '') + (how === 'apk' ? 'Tap to download. It installs over this version and keeps your data.'
+          : how === 'fork' ? 'To get it, update your copy on GitHub: open it, click Sync fork, then Update branch. Tap to open your copy.' : 'Tap to load it.') });
+    }
+    if (isDemo() && !dis['demo:1']) {
+      out.push({ level: 'blue', icon: 'info', key: 'demo:1', open: 'hostGuide', title: 'This is the Baby Log demo',
+        body: 'It’s open to everyone, so it can be slow, limited or taken down. For your family’s log, make your own free copy in about 5 minutes. Tap for the steps.' });
     }
     oldPhones().forEach(function (d) {
       var k = 'oldphone:' + d.id + ':' + d.app;
@@ -1215,6 +1227,7 @@
     if (b.bw) { if (st.units.w === 'kg') bwk = trim(b.bw / 1000, 3); else { var tot = b.bw / OZ_G; bwl = Math.floor(tot / 16); bwo = trim(tot - bwl * 16, 1); } }
     var h = '<div class="sheet-head"><h2>' + (first ? 'Welcome to Baby Log' : 'Settings') + '</h2>' + (first ? '' : '<button class="iconbtn" data-act="closeSheet">' + icon('x') + '</button>') + '</div>';
     if (first) h += '<p class="muted" style="margin:-6px 0 16px">Everything stays on this phone. No account, no ads, nothing locked.</p>';
+    if (first && isDemo()) h += '<div class="note-box" style="margin:-4px 0 16px">This is the public <b>demo</b>. It’s fine for trying Baby Log, but it can be slow or taken down. For your family’s log, <a class="linkbtn" href="' + HOST_URL + '" target="_blank" rel="noopener">make your own free copy</a> (about 5 minutes) or use the Android app.</div>';
     if (first && !A && IS_IOS && !isStandalone()) h += '<div class="alert" style="margin-top:-4px">' + icon('download') + '<div><b>Install it first</b><p>Tap Share → “Add to Home Screen”, then open Baby Log from the icon and set it up there. Safari keeps its own separate copy of the data.</p></div></div>';
     h += '<div class="flabel">Baby</div>' + textField('bname', 'Name', b.name, 'Baby’s name') +
       '<div class="field"><label>Born</label><input class="input" type="datetime-local" name="dob" value="' + esc(b.dob || '') + '"></div>' +
@@ -1597,27 +1610,44 @@
       fetch(url, { cache: 'no-store' }).then(function (r) { return r.text().then(function (t) { res({ code: r.status, text: t }); }); }, function (e) { res({ code: -1, text: String(e) }); });
     });
   }
+  function isDemo() { return !A && location.hostname === DEMO_HOST; }
+  /* yourname.github.io/babylog -> github.com/yourname/babylog (blank for other hosts) */
+  function forkRepoUrl() {
+    var m = /^([a-z0-9-]+)\.github\.io$/i.exec(location.hostname || '');
+    if (!m) return '';
+    var repo = (location.pathname.split('/')[1] || '');
+    return 'https://github.com/' + m[1] + (repo && repo !== 'index.html' ? '/' + repo : '');
+  }
+  function readVersion(url) {
+    return httpGet(url).then(function (r) {
+      var j = null;
+      try { j = r.code === 200 ? JSON.parse(r.text) : null; } catch (e) { j = null; }
+      return j && j.version ? { v: String(j.version), notes: String(j.notes || '').slice(0, 200) } : null;
+    });
+  }
   function checkUpdate(manual) {
     var now = Date.now();
     if (updChecking || (!manual && now - (S.settings.updAt || 0) < 6 * HOUR)) return Promise.resolve(null);
     if (!A && !/^https?:/.test(location.protocol)) return Promise.resolve(null);
     updChecking = true;
-    var url = (A ? SITE_URL : '') + 'version.json?t=' + now;
-    return httpGet(url).then(function (r) {
+    var t = '?t=' + now;
+    return Promise.all([readVersion(UPSTREAM_VERSION_URL + t), A ? Promise.resolve(null) : readVersion('version.json' + t)]).then(function (res) {
       updChecking = false;
-      var j = null;
-      try { j = r.code === 200 ? JSON.parse(r.text) : null; } catch (e) { j = null; }
-      if (!j || !j.version) { if (manual) toast('Could not check for updates. Are you online?'); return null; }
+      var up = res[0], here = res[1], u;
+      if (!up && !here) { if (manual) toast('Could not check for updates. Are you online?'); return null; }
+      if (A) u = up && verLess(APP_VERSION, up.v) ? { v: up.v, notes: up.notes, how: 'apk' } : null;
+      else if (here && verLess(APP_VERSION, here.v)) u = { v: here.v, notes: here.notes, how: 'reload' };   // this site already has it
+      else if (up && verLess(APP_VERSION, up.v)) u = { v: up.v, notes: up.notes, how: isDemo() ? 'reload' : 'fork' }; // the owner syncs their copy
+      else u = null;
       S.settings.updAt = now;
-      S.settings.upd = { v: String(j.version), notes: String(j.notes || '').slice(0, 200) };
+      S.settings.upd = u;
       save();
-      var newer = verLess(APP_VERSION, S.settings.upd.v);
       if (manual) {
-        if (newer) delete S.settings.dismissed['update:' + S.settings.upd.v];
-        toast(newer ? 'Baby Log ' + S.settings.upd.v + ' is available. See the Today screen' : 'You have the latest version (' + APP_VERSION + ')');
+        if (u) delete S.settings.dismissed['update:' + u.v];
+        toast(!u ? 'You have the latest version (' + APP_VERSION + ')' : u.how === 'fork' ? 'Baby Log ' + u.v + ' is out. See the Today screen to update your copy' : 'Baby Log ' + u.v + ' is available. See the Today screen');
       }
-      if (newer) render();
-      return S.settings.upd;
+      render();
+      return u;
     });
   }
   /* Web: fetch the new files and reload. The service worker swaps its cache when a new version is published. */
@@ -2696,6 +2726,8 @@
       if (r === 'scriptUpdate') { openSyncSetup('update'); return; }
       if (r === 'getApk') { location.href = APK_URL; return; }
       if (r === 'reloadApp') { reloadApp(); return; }
+      if (r === 'forkSync') { window.open(forkRepoUrl() || 'https://github.com/', '_blank', 'noopener'); return; }
+      if (r === 'hostGuide') { window.open(HOST_URL, '_blank', 'noopener'); return; }
       var p = r.split(':');
       if (p[0] === 'todo') openTodo(JSON.parse(JSON.stringify(findIn('todos', p[1]))));
       if (p[0] === 'appt') openAppt(JSON.parse(JSON.stringify(findIn('appts', p[1]))));
@@ -2794,7 +2826,7 @@
   }
   function pruneDismissed() {
     var d = S.settings.dismissed, cut = Date.now() - 14 * DAY;
-    Object.keys(d).forEach(function (k) { if (d[k] < cut && k.indexOf('install:') !== 0) delete d[k]; });
+    Object.keys(d).forEach(function (k) { if (d[k] < cut && k.indexOf('install:') !== 0 && k.indexOf('demo:') !== 0) delete d[k]; });
   }
 
   document.addEventListener('click', function (ev) {
@@ -2868,5 +2900,5 @@
 
   // exposed for testing in a browser
   window.__babylog = { state: function () { return S; }, load: load, render: render, merge: mergeInto, normalize: normalize, summary: buildSummary, save: save,
-    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, taskAlarms: function () { return taskPlan(); }, joinLink: function () { return joinLink(); }, parseJoin: parseJoin, checkUpdate: checkUpdate, shared: function () { return sharedOut(); }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
+    syncNow: syncNow, pumpStatus: pumpStatus, openCheckin: openCheckin, rxDoses: rxDoses, rxAlarms: function () { return lastRxSig; }, taskAlarms: function () { return taskPlan(); }, joinLink: function () { return joinLink(); }, isDemo: isDemo, forkRepoUrl: forkRepoUrl, parseJoin: parseJoin, checkUpdate: checkUpdate, shared: function () { return sharedOut(); }, buildRxIcs: function (id) { return rxIcs(findIn('rx', id)); }, pumpIcs: function () { return pumpIcs(S.pump); }, pumpOffsets: pumpOffsets, alarms: function () { return lastPumpSig; } };
 })();

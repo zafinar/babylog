@@ -1,6 +1,6 @@
 /* Baby Log offline support: serve the app from cache, refresh the cache in the background.
    Bump VERSION whenever the app files change so phones pick up the new version. */
-const VERSION = 'babylog-1.7';
+const VERSION = 'babylog-1.8';
 const ASSETS = [
   './', './index.html', './style.css', './app.js', './sync-script.js', './qrcode.js', './manifest.webmanifest',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/favicon-32.png'

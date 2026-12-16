@@ -4,43 +4,70 @@ A free, private newborn tracker for tired parents. Log feeds, diapers, sleep, pu
 
 No account. No ads. Nothing to pay for. Your data stays on your phone. If you want both parents to see the same log, you can link your phones through a Google Sheet that you own.
 
-**Open Baby Log: https://zafinar.github.io/babylog/**
+**Try the demo:** [zafinar.github.io/babylog](https://zafinar.github.io/babylog/). It's open to everyone, so it can be slow, limited by bandwidth, or taken down at any time. For your family's real log, **[make your own free copy](#make-your-own-copy-iphone-and-computer)** (about 5 minutes, no coding), or install the Android app.
 
 **Contents**
 1. [Get the app](#get-the-app)
-2. [The first minute](#the-first-minute)
-3. [Everyday use](#everyday-use)
-4. [Share Baby Log between two phones](#share-baby-log-between-two-phones) (optional)
-5. [If something isn't working](#if-something-isnt-working)
-6. [Privacy, safety and license](#privacy)
+2. [Make your own copy (iPhone and computer)](#make-your-own-copy-iphone-and-computer)
+3. [The first minute](#the-first-minute)
+4. [Everyday use](#everyday-use)
+5. [Share Baby Log between two phones](#share-baby-log-between-two-phones) (optional)
+6. [If something isn't working](#if-something-isnt-working)
+7. [Privacy, safety and license](#privacy)
 
 ---
 
 ## Get the app
 
-### iPhone
-1. Open **Safari**. It has to be Safari, not Chrome.
-2. Go to **zafinar.github.io/babylog**
-3. Tap the **Share** button (the square with an arrow pointing up) at the bottom of the screen.
-4. Scroll down and tap **Add to Home Screen**, then **Add**.
-5. Close Safari and open **Baby Log from the new icon** on your Home Screen.
-
-> Always open it from the icon. Safari keeps its own separate copy, so anything you log in a Safari tab won't show up in the icon version.
-
 ### Android
-1. On your phone, open **zafinar.github.io/babylog/BabyLog.apk**. The download starts by itself.
+The Android app runs entirely on your phone, so it doesn't need a website.
+
+1. On your phone, open this page and tap **[Download BabyLog.apk](https://github.com/zafinar/babylog/raw/main/BabyLog.apk)**.
 2. If Chrome asks whether to keep the file, tap **Download anyway**.
 3. When it finishes, tap **Open** (or find **BabyLog.apk** in your **Downloads**).
 4. If your phone says it can't install apps from this source: tap **Settings**, switch on **Allow from this source**, then go back.
 5. Tap **Install**. If Google Play Protect shows a warning, tap **More details → Install anyway**. It warns only because the app isn't from the Play Store.
 6. Open **Baby Log**.
 
-> Updates install the same way: open the same link and tap Install. Your data is kept. Baby Log tells you on the Today screen when a new version is out.
+> Updates: Baby Log shows a card on the Today screen when a new version is out. Tap it, then **Install**. Your data is kept.
 
 > **Installed Baby Log before version 1.6?** Version 1.6 installs as a new app next to the old one (its app ID changed). Open the new one, connect it to your Google Sheet with the code from **Share connection** (everything comes back), then uninstall the old Baby Log. Not using Google Sheets? In the old app tap **Settings → Export**, then **Import & merge** in the new one.
 
+### iPhone
+On iPhone, Baby Log runs from a website. Use **your own copy** ([make one first](#make-your-own-copy-iphone-and-computer), about 5 minutes on a computer); the demo is only for trying it out.
+
+1. Open **Safari**. It has to be Safari, not Chrome.
+2. Go to your copy's address, like **yourname.github.io/babylog**
+3. Tap the **Share** button (the square with an arrow pointing up) at the bottom of the screen.
+4. Scroll down and tap **Add to Home Screen**, then **Add**.
+5. Close Safari and open **Baby Log from the new icon** on your Home Screen.
+
+> Always open it from the icon. Safari keeps its own separate copy, so anything you log in a Safari tab won't show up in the icon version.
+
 ### Computer
-Open **zafinar.github.io/babylog** in Chrome, Edge or Safari. In Chrome or Edge you can also click the **install icon** at the right end of the address bar to give it its own window.
+Open your copy's address (like **yourname.github.io/babylog**) in Chrome, Edge or Safari. In Chrome or Edge you can also click the **install icon** at the right end of the address bar to give it its own window.
+
+---
+
+## Make your own copy (iPhone and computer)
+
+On iPhones and computers, Baby Log runs from a website. Your own copy is your own free website: it's fast, it's yours, and it can't disappear on you. **Your baby's log is never on the website.** It stays on your phones (and in your Google Sheet, if you use sharing). The website only holds the app.
+
+**You need:** a computer and about **5 minutes**. You only do this once. Only one parent needs to do it.
+
+1. Make a free GitHub account at **[github.com/signup](https://github.com/signup)** (skip this if you have one). Your username becomes part of your address.
+2. Open **[github.com/zafinar/babylog](https://github.com/zafinar/babylog)** and click **Fork** near the top right. On the next page, leave the name as **babylog** and click **Create fork**. You now have your own copy.
+3. In your copy, click **Settings** (the tab with the gear, near the top of the page).
+4. In the menu on the left, click **Pages**.
+5. Under **Build and deployment**, set **Source** to **Deploy from a branch**. Under **Branch**, pick **main** and **/ (root)**, then click **Save**.
+6. Wait about 2 minutes and refresh the page. At the top it now says **"Your site is live at https://yourname.github.io/babylog/"**. That's your Baby Log address.
+7. Send that address to your phones (email or text it to yourself and your partner), then follow the [iPhone steps](#iphone) above.
+
+> Your copy is public, like any website. That's fine: it contains only the app's code, never your log.
+
+**Keeping your copy up to date:** when Baby Log shows **"Baby Log … is out"**, tap the card (or open **github.com/yourname/babylog**) and click **Sync fork → Update branch**. About 2 minutes later your site has the new version and Baby Log offers to load it.
+
+**Were you using the demo?** Each website address keeps its own data on your phone. To bring your log over: connect your copy to the same Google Sheet (**Settings → Google Sheets sync**, paste your link or the code from the other phone), or tap **Settings → Export** on the demo and **Import & merge** in your copy.
 
 ---
 
@@ -83,7 +110,7 @@ This links both parents' phones to the same log, using a free Google Sheet that 
 
 > Don't need sharing? Skip this whole section. Baby Log works fully on one phone.
 
-> **Shortcut:** on your computer, open **zafinar.github.io/babylog**, then **Settings** (the gear) **→ Google Sheets sync → Set up a new Google Sheet**. It shows these same steps with a **Copy script** button. On a phone, **Send to computer** emails you the script and the steps.
+> **Shortcut:** on your computer, open your Baby Log (your copy's address), then **Settings** (the gear) **→ Google Sheets sync → Set up a new Google Sheet**. It shows these same steps with a **Copy script** button. On a phone, **Send to computer** emails you the script and the steps.
 
 ### Part 1: Make the Sheet (1 minute)
 1. On your **computer**, sign in to your Google account.
@@ -399,7 +426,7 @@ function out_(obj) {
 | **"Wrong passphrase"** | Someone typed their own passphrase into the script. Tap **"I typed my own passphrase into the script"** and enter it. |
 | **"No connection"** | You're offline. Keep logging: everything syncs when you're back online. |
 | **"Update your Google Sheets script"** | Your Sheet's script is older than the app. Tap the message: it shows 4 steps and a **Copy script** button. In short: paste the new script over the old one, **Save**, then **Deploy → Manage deployments → pencil icon → Version: New version → Deploy.** The link stays the same, and both phones keep working. Tap **Check again** when done. |
-| **"Update Baby Log on this phone"** or **"… runs Baby Log 1.5"** | One phone has an older app. Android: install the latest from **zafinar.github.io/babylog/BabyLog.apk**. iPhone: close Baby Log completely and open it again. |
+| **"Update Baby Log on this phone"** or **"… runs Baby Log 1.5"** | One phone has an older app. Android: tap the update card, or [download the latest BabyLog.apk](https://github.com/zafinar/babylog/raw/main/BabyLog.apk). iPhone: close Baby Log completely and open it again (if you host your own copy, **Sync fork** it first). |
 | **Both phones were reset, or nobody has the code** | In Apps Script, pick **forgetPassphrase** in the menu next to **Debug**, click **Run**, then connect again from Part 4. Your data in the Sheet stays. |
 | **The cloud at the top is red** | Open **Settings → Google Sheets sync** to see the reason, then check this table. |
 | **I logged something by mistake** | Tap it in the **Log** tab and tap the trash icon. Right after saving, you can also tap **Undo**. |
@@ -443,7 +470,7 @@ The signing key's password lives in `android/keystore/password.txt` (or set `KS_
 **Releasing a new version:**
 1. Bump `APP_VERSION` in `app.js`, `VERSION` in `sw.js`, `android:versionCode`/`versionName` in `android/AndroidManifest.xml` and `version()` in `MainActivity.java`.
 2. Build, then copy `android/dist/BabyLog.apk` to the repo root.
-3. Last, set `version` (and a one-line `notes`) in `version.json`. Apps check it every few hours and show an update notice, so change it only once the new files are on GitHub Pages.
+3. Last, set `version` (and a one-line `notes`) in `version.json`. The Android app and people's own copies check it (from this repository, not the demo site) every few hours. Android users get a download card; copies hosted on a fork get a "Sync fork" card; the demo and up-to-date copies offer to reload.
 
 **Third-party code:** `qrcode.js` is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT license (notice kept at the top of the file).
 
